@@ -3,7 +3,7 @@ import { offset } from './course.ts'
 import { bodyYaw, type Car } from './drive.ts'
 import type { World } from './world.ts'
 
-export const angles = ['Chase', 'Onboard', 'Crane', 'Trackside'] as const
+export const angles = ['Chase', 'Cockpit', 'Onboard', 'Crane', 'Trackside'] as const
 export type Angle = (typeof angles)[number]
 // All cameras are attached to the same simulated car and banked centreline.
 // This runs between World.stage and exposure, so reflections and the depth
@@ -17,12 +17,25 @@ export function viewfinder(w: World, c: Car, mode: Angle, reduced: boolean) {
   const speed = reduced ? 0 : smooth(0, 87, c.v)
   const aim = (eye: ReturnType<typeof offset>, look: ReturnType<typeof offset>, fov: number, roll = 0) => {
     cam.position.copy(eye)
-    cam.near = 0.055
+    cam.near = mode === 'Cockpit' ? 0.72 : 0.055
     cam.up.set(0, 1, 0)
     cam.lookAt(look.x, look.y, look.z)
     cam.rotateZ(roll)
     cam.fov = fov
     cam.updateProjectionMatrix()
+  }
+  if (mode === 'Cockpit') {
+    const yaw = bodyYaw(c)
+    const surge = reduced ? 0 : c.cameraBoost
+    const eye = offset(p, c.u + 0.22 * Math.sin(yaw), 0.975, 0.22 * Math.cos(yaw))
+    const look = offset(t.at(c.s + 14), c.u + clamp(Math.sin(yaw) * 8, -3.7, 3.7), 0.18)
+    aim(
+      eye,
+      look,
+      (vertical ? 93 : 76) + speed * 6 + surge * 5,
+      reduced ? 0 : -Math.atan(p.bank) * 0.85 - c.turn * 0.016,
+    )
+    return 0.85
   }
   if (mode === 'Onboard') {
     // Over the driver's air intake. Blend the body yaw into the view,

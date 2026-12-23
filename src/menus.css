@@ -207,3 +207,91 @@
     display: none;
   }
 }
+
+.veil:is([data-dialog='pause'], [data-dialog='tools'], [data-dialog='options']) {
+  --ink: #fff6df;
+  --paper: #15102b;
+  background: repeating-linear-gradient(-52deg, #130d35aa 0 3px, #160f3399 3px 7px);
+}
+.veil:is([data-dialog='pause'], [data-dialog='tools'], [data-dialog='options']) article {
+  background: linear-gradient(115deg, #271746, #100c21 72%);
+  border-radius: 0;
+  border-top: 5px solid #ff3864;
+  border-bottom: 2px solid #54eeff;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%);
+}
+.veil:is([data-dialog='pause'], [data-dialog='tools'], [data-dialog='options']) h2 {
+  font-weight: 900;
+  font-style: italic;
+  text-transform: uppercase;
+  text-shadow: 2px 2px #e21b57;
+}
+.veil :is(.pause-links, .race-menu) button {
+  color: #92efff;
+  border-radius: 0;
+}
+.veil :is(.pause-links, .race-menu) button:is(:hover, :focus-visible) {
+  background: #403265;
+}
+.pause-main button {
+  border-radius: 0;
+  transform: skew(-7deg);
+  text-transform: uppercase;
+  font-weight: 850;
+}
+.pause-main .primary {
+  background: #d3ff38;
+  color: #120e22;
+}
+.pause-main .secondary {
+  background: #352653;
+  color: white;
+  border-color: #8365b7;
+}
+.veil[data-dialog='pause'] article {
+  max-width: min(460px, 94vw);
+  padding: clamp(18px, 4vh, 36px);
+  border-top: 0;
+  background: linear-gradient(110deg, #130c2afc 60%, #43285efa), #140c29;
+}
+.veil[data-dialog='pause'] .pause-title h2 {
+  font-size: clamp(36px, 7vw, 58px);
+  letter-spacing: -0.055em;
+  text-shadow:
+    3px 3px #fa2861,
+    -2px -1px #3bdcd9;
+}
+.veil[data-dialog='pause'] .pause-title h2:before {
+  content: none;
+  display: block;
+  font: 700 11px/2 monospace;
+  color: #66edff;
+  letter-spacing: 0.16em;
+  text-shadow: none;
+}
+.veil[data-dialog='pause'] .pause-main {
+  flex-direction: column;
+}
+.veil[data-dialog='pause'] .pause-main button {
+  flex: auto;
+  width: 100%;
+  justify-content: start;
+  padding: 0 22px;
+  letter-spacing: 0.05em;
+}
+.veil[data-dialog='pause'] .pause-main button:before {
+  content: '››';
+  margin-right: 12px;
+}
+.veil[data-dialog='pause'] .pause-main button:is(:hover, :focus-visible) {
+  background: #65efff;
+  color: #100c21;
+}
+@media (max-height: 480px) {
+  .veil[data-dialog='pause'] .pause-main {
+    flex-direction: row;
+  }
+  .veil[data-dialog='pause'] .pause-main button {
+    padding: 0 8px;
+  }
+}

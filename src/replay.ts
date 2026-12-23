@@ -1,3 +1,4 @@
+import { racePack, grid, type Pack } from './pack.ts'
 import { deflateSync, inflateSync, strToU8, strFromU8 } from 'fflate'
 import { year, type Year, clamp, mix } from './calendar.ts'
 import { course, GENERATOR, DAILY_GENERATOR, generation, type Course } from './course.ts'
@@ -10,6 +11,7 @@ export type Race = {
   ms: number
   keys: string
   handling?: RecordedHandling
+  field?: true
   demo?: true
   reverse?: true
 }
@@ -17,7 +19,18 @@ export type Race = {
 // winners are played with the handling model that recorded their lap.
 export const RECORD_SERIES = 4
 export const rankedHandling = (version: unknown) =>
-  version === RECORD_SERIES || version === 5 || version === HANDLING
+  version === RECORD_SERIES ||
+  version === 5 ||
+  version === 6 ||
+  version === 7 ||
+  version === 8 ||
+  version === 9 ||
+  version === 11 ||
+  version === 10 ||
+  version === 12 ||
+  version === 13 ||
+  version === 14 ||
+  version === HANDLING
 export type Cup = { version: number; tracks: Year[]; a: Race[]; b: Race[]; demo?: boolean }
 export const event = (tracks: Year[]): Cup => ({
   version: tracks.length ? generation(tracks[0]) : GENERATOR,
@@ -44,21 +57,27 @@ export function digest(str: string) {
 export function id(y: Year) {
   return 'gp.' + generation(y) + '.' + digest(JSON.stringify([y.start, y.counts, y.levels]))
 }
-export const code = (v: Input) =>
-  Math.round(clamp(v.turn, -1, 1) * 7) +
-  7 +
-  (v.gas ? 16 : 0) +
-  (v.brake ? 32 : 0) +
-  (v.drift ? 64 : 0) +
-  (v.reset ? 128 : 0)
-export const keys = (b: number): Input => ({
+// The unused steering value 15 represents recovery in v7. Old tapes
+// keep their original high-bit recovery command.
+export const code = (v: Input, version: number = HANDLING) =>
+  version >= 7 && v.reset
+    ? 15
+    : Math.round(clamp(v.turn, -1, 1) * 7) +
+      7 +
+      (v.gas ? 16 : 0) +
+      (v.brake ? 32 : 0) +
+      (v.drift ? 64 : 0) +
+      ((version >= 7 ? v.nitro : v.reset) ? 128 : 0)
+export const keys = (b: number, version: number = HANDLING): Input => ({
   turn: ((b & 15) - 7) / 7,
   gas: !!(b & 16),
   brake: !!(b & 32),
   drift: !!(b & 64),
-  reset: !!(b & 128),
+  reset: version >= 7 ? b === 15 : !!(b & 128),
+  nitro: version >= 7 && !!(b & 128),
 })
 export class Recorder {
+  field: Pack = []
   car = start()
   private usedReverse = false
   inputs = new Uint8Array(MAX_TICKS)
@@ -73,9 +92,11 @@ export class Recorder {
   trace = (tick: number) => this.recent[tick % 96]
   step(input: Input) {
     if (this.car.finish || this.car.ticks >= MAX_TICKS) return
-    const value = code(input)
+    const value = code(input, this.handling)
     this.inputs[this.car.ticks] = value
-    tick(this.car, this.track, keys(value), this.handling)
+    tick(this.car, this.track, keys(value, this.handling), this.handling)
+    if (this.field.length)
+      racePack(this.field, this.track, this.car, this.handling >= 13, this.handling >= 15)
     if (this.car.v < 0) this.usedReverse = true
     this.recent[this.car.ticks % 96] = { ...this.car }
   }
@@ -86,6 +107,7 @@ export class Recorder {
       keys: binary(this.inputs.slice(0, this.car.ticks)),
       handling: this.handling,
     }
+    if (this.field.length) run.field = true
     if (this.usedReverse) run.reverse = true
     return run
   }
@@ -99,7 +121,7 @@ function readRace(r: Race) {
   if (
     inputs.length > MAX_TICKS ||
     Math.abs((inputs.length * 1000) / HZ - r.ms) > 9 ||
-    inputs.some((v) => (v & 15) === 15)
+    inputs.some((v) => (v & 15) === 15 && !((r.handling ?? 0) >= 7 && v === 15))
   )
     throw Error('Bad replay length or steering.')
   return inputs
@@ -111,6 +133,7 @@ export class Replay {
   private passes: { lo: number; hi: number }[] = []
   track: Course
   result: Car
+  readonly place: number
   trace = (tick: number) => this.samples[tick]
   constructor(track: Course, race: Race) {
     this.track = track
@@ -119,11 +142,13 @@ export class Replay {
     // Initial tapes had no version field. The first reverse-capable
     // release marked only runs which actually used that gear.
     const handling = race.handling ?? (race.reverse ? 2 : 1)
+    const field = race.field && handling >= 12 ? grid() : []
     const c = start()
     this.samples.push({ ...c })
     this.splits.push(this.samples[0])
     for (const b of input) {
-      tick(c, track, keys(b), handling)
+      tick(c, track, keys(b, handling), handling)
+      if (field.length) racePack(field, track, c, handling >= 13, handling >= 15)
       const copy = { ...c }
       this.samples.push(copy)
       if (c.s > this.splits.at(-1)!.s) this.splits.push(copy)
@@ -137,6 +162,9 @@ export class Replay {
     }
     if (c.finish !== race.ms || c.ticks !== input.length)
       throw Error('The recorded inputs did not produce this finish time.')
+    this.place = field.length
+      ? 1 + field.filter(({ car }) => car.finish && car.finish < c.finish).length
+      : 0
     this.result = c
   }
   at(ms: number) {
@@ -165,6 +193,12 @@ export class Replay {
       'side',
       'dist',
       'slip',
+      'cameraBoost',
+      'cameraSlip',
+      'cameraBend',
+      'cameraBank',
+      'cameraLoad',
+      'cameraLift',
       'slowYaw',
       'yawOffset',
       'spin',
@@ -253,6 +287,7 @@ export function unpack(src: string): Cup {
     for (const [i, run] of c[which].entries()) {
       const race: Race = { ms: run?.ms, keys: run?.keys }
       if (run?.handling !== undefined) race.handling = run.handling
+      if (run?.field === true) race.field = true
       if (run?.reverse === true) race.reverse = true
       // Carry automated provenance with the inputs when the driver moves
       // from a two-car film to a solo challenge. Early gp1 files marked A.

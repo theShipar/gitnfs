@@ -47,21 +47,34 @@ export function direct(
   outro: number,
   reduced: boolean,
   compact = false,
+  art = 0,
 ) {
-  const p = t.at(c.s),
-    speed = clamp(c.v / 78)
+  const speed = clamp(c.v / 78)
   const asp = width / height,
     v = clamp(1 / asp - 0.65),
-    fov = 53 + v * 12 + (reduced ? 0 : 8 * speed + 3 * smooth(0, 0.44, c.boost))
+    fov = 53 + v * 12 + (reduced ? 0 : 10 * speed + 14 * c.cameraBoost)
   const back = 7.25 + 1.05 * speed + v * 1.9,
     alt = 2.58 + 0.56 * speed + 0.46 * v
-  const q = t.at(c.s - back),
+  const bend = c.cameraBend * speed
+  const launch = smooth(0, 9, c.v) * smooth(42, 12, c.v)
+  const crossing = art && t.crossings.find((b) => c.s > b.s - 28 && c.s < b.end)
+  const vista = crossing ? smooth(-28, 47, c.s - crossing.s) * smooth(0, 51, crossing.end - c.s) * speed : 0
+  const surge = c.cameraBoost
+  const q = t.at(c.s - back - art * (1.12 * surge - 0.42 * launch + 0.42 * c.cameraLoad)),
     a = t.at(c.s + 12 + c.v * 0.13)
-  const pos = offset(q, c.u * 0.945, alt)
-  const look = offset(a, c.u * 0.78 + 1.22 * c.slip, 1.25 + v * 0.3)
+  const pos = offset(
+    q,
+    c.u * 0.945 - art * (1.08 * c.cameraSlip + 0.61 * bend + 0.68 * c.cameraLift),
+    alt + art * (0.78 * vista + 0.32 * Math.abs(bend) - 0.39 * launch - 0.55 * surge - 0.22 * c.cameraLoad),
+  )
+  const look = offset(
+    a,
+    c.u * 0.78 + (1.22 - art * 0.55) * c.cameraSlip + art * 1.65 * bend,
+    1.25 + v * 0.3,
+  )
   const grid = compact ? finishWidth(width, height) : paperWidth(width, height)
   const d0 = (53 * 88 * width) / grid / (2 * Math.tan((54 * Math.PI) / 360) * asp)
-  const roll = reduced ? 0 : -p.bank * 0.46
+  const roll = reduced ? 0 : -c.cameraBank * 0.46 - art * bend * 0.034
   if (outro > 0 || (intro < 5.8 && !(reduced && intro >= 5.5))) {
     const bx = t.at(0).x,
       bz = t.at(0).z,
@@ -109,8 +122,13 @@ export function direct(
     camera.position.copy(pos)
     camera.up.copy(worldUp)
     camera.lookAt(look.x, look.y, look.z)
+    if (!reduced && c.hit) {
+      const shock = c.impact * c.hit
+      camera.rotateZ(shock * (c.ticks - c.bumpAt < 54 ? c.bumpSide : Math.sign(c.u)) * 0.086)
+      camera.translateY(shock * 0.19 * Math.sin(c.ticks * 0.54))
+    }
     camera.rotateZ(roll)
-    camera.fov = fov
+    camera.fov = fov + art * vista * 3
     camera.near = 0.115
   }
   camera.far = Math.max(11200, d0 * 1.7)

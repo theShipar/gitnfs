@@ -80,6 +80,24 @@ vec3 tar(float sun){
     blue+=vec3(.68,.124,.069)*mark(s/11.,.034)*verge*step(8.,edge);
     col=mix(col,blue,night);
   }
+  // Charcoal aggregate, with the grid, lane paint and curbs kept at full contrast.
+  float roadMask=(1.-smoothstep(6.67,6.73,edge))*(1.-smoothstep(.37,.49,bitumen.g));
+  float graphite=clamp(dot(col,vec3(.25,.65,.10))*.36+.014,.042,.21);
+  col=mix(col,vec3(graphite),roadMask);
+  if(edition>0. && flag>1.68){
+    vec3 asphalt=col;
+    float movement=mark((s+abs(edge-7.61)*1.6)/3.5,.115);
+    vec3 pigment=x<0.?vec3(.12,.94,.98):vec3(1.,.215,.43);
+    vec3 curb=mix(vec3(.11,.064,.225),pigment,.2+.8*movement);
+    curb=mix(curb,vec3(1.,.92,.73),step(8.31,edge)*step(edge,8.41));
+    asphalt=mix(asphalt,curb+grain*.38,smoothstep(6.97,7.04,edge));
+    float split=mark((s+edge*1.36)/6.,.032)*step(5.52,edge)*step(edge,6.53);
+    asphalt=mix(asphalt,pigment,.74*split*detail);
+    float linePaint=max(step(.72,bitumen.r),step(.74,bitumen.g))*step(edge,6.96);
+    col=mix(col,asphalt,edition*(1.-linePaint));
+    float pulse=impulse.y*(1.-smoothstep(1.,14.,abs(s-impulse.x)));
+    col=mix(col,mix(vec3(.8,1.,.12),vec3(.02,.91,1.),ignition),pulse*step(6.74,edge));
+  }
   return clamp(col,0.,1.);
 }
 `
@@ -111,6 +129,12 @@ vec3 wall(float sun){
     vec3 led=stripe*(rail*.75+.19*exp(-6.*abs(h-.14)));
     concrete=mix(concrete,concrete*wash+led,night);
   }
+  float chevron=step(.55,fract(s*.4+abs(h-.38)*.61));
+  vec3 mural=mix(vec3(.115,.078,.245),vec3(.92,.15,.39),chevron*.85);
+  if(mod(section,9.)>2.)mural=mix(vec3(.096,.076,.24),vec3(.16,.94,1.),step(.64,h));
+  concrete=mix(concrete,mural,edition*.81*step(.13,h)*step(h,.73));
+  float wave=impulse.y*(1.-smoothstep(2.,22.,abs(s-impulse.x)));
+  concrete=mix(concrete,mix(vec3(.81,1.,.12),vec3(.02,.91,1.),ignition),wave*(.4+.6*chevron));
   return concrete;
 }
 `

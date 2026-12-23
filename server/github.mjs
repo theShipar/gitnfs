@@ -11,7 +11,7 @@ export function githubOAuth(
   {
     clientId = process.env.GITHUB_OAUTH_CLIENT_ID,
     secret = process.env.GITHUB_OAUTH_CLIENT_SECRET,
-    origin = process.env.GITHUB_OAUTH_ORIGIN || 'https://git-gp.vercel.app',
+    origin = process.env.GITHUB_OAUTH_ORIGIN || 'https://gitnfs.vercel.app',
   } = {},
   request = fetch,
 ) {

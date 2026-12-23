@@ -10,15 +10,33 @@ export const REVERSE_SPEED = 11.5
 // 1 is forward only. 2 adds reverse. 3 adds static grip. 4 resolves rail
 // impulses. 5 keeps the driver's line under braking and in reverse.
 // 6 gives a corner drift an entry window and a deliberate release.
-export const HANDLING = 6
-export type Handling = 1 | 2 | 3 | 4 | 5 | typeof HANDLING
+// Version 7 adds banked nitro alongside the automatic corner kick.
+// 8 adds slide assistance and a slower manual burn.
+// 9 extends each banked shot while preserving v8 replay timing.
+export const HANDLING = 15
+export const PERFECT_OPEN = 1.2,
+  PERFECT_CLOSE = 2.5
+export function perfectWindow(c: Car) {
+  const age = (c.ticks - c.firedAt) / HZ
+  return c.nitroActive && !c.rehit && age >= PERFECT_OPEN && age <= PERFECT_CLOSE
+}
+export const NITRO_SECONDS = 10
+export const TANK = 3
+export type Handling = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | typeof HANDLING
 export const BOOST_CHARGE = 0.56
 export const BOOST_DURATION = 1.61
 const DRIFT_ENTRY = 0.18
 const DRIFT_EXIT_TICKS = Math.round(0.3 * HZ)
 const DRIFT_CURVATURE = 0.0015
 const REVERSE_HOLD = Math.round(0.22 * HZ)
-export type Input = { turn: number; gas: boolean; brake: boolean; drift: boolean; reset: boolean }
+export type Input = {
+  nitro?: boolean
+  turn: number
+  gas: boolean
+  brake: boolean
+  drift: boolean
+  reset: boolean
+}
 export const idle = (): Input => ({ turn: 0, gas: false, brake: false, drift: false, reset: false })
 export const time = (ms: number) => {
   const n = Math.max(0, Math.round(ms))
@@ -46,6 +64,38 @@ export function start() {
     chargeUntil: 0,
     boostedTurn: 0,
     chargedAt: -200,
+    stock: 1,
+    reserve: 0,
+    cameraBoost: 0,
+    cameraSlip: 0,
+    cameraBend: 0,
+    cameraLoad: 0,
+    cameraBank: 0,
+    cameraLift: 0,
+    boostVelocity: 0,
+    burnSeconds: NITRO_SECONDS,
+    lastBank: -200,
+    bankReward: false,
+    stockBefore: 1,
+    nitroHeld: false,
+    nitroActive: false,
+    perfect: false,
+    rehit: false,
+    wreckAt: -10000,
+    wreckSpeed: 0,
+    respawnAt: 0,
+    immuneUntil: 0,
+    knockdowns: 0,
+    scoredAt: -10000,
+    railAt: -10000,
+    bumpAt: -1000,
+    bumpSide: 0,
+    bumpPower: 0,
+    bumpEnd: 0,
+    refundAt: -1000,
+    perfectAt: -1000,
+    earnedAt: -1000,
+    firedAt: -1000,
     boost: 0,
     clean: 0,
     hit: 0,
@@ -88,7 +138,7 @@ export function bodyYaw(c: Pick<Car, 'v' | 'side' | 'slip'> & Rotation) {
 export function railLimit(angle: number) {
   return HALF - 1.14 * Math.cos(angle) - 2.38 * Math.abs(Math.sin(angle))
 }
-function rails(c: Car, previous: number, dt: number) {
+function rails(c: Car, previous: number, dt: number, keep: boolean) {
   const speed = Math.abs(c.v)
   const rolling = rollingYaw(c) + c.slowYaw
   let yaw = rolling
@@ -129,10 +179,12 @@ function rails(c: Car, previous: number, dt: number) {
       c.accel -= (speed - remaining) * 7
       if (!c.hit) c.hits++
       c.hit = 0.46
+      c.railAt = c.ticks
       c.onRail = true
       c.impact = Math.max(c.impact, smooth(0, 22, normal), 0.16 * smooth(2, 30, speed))
       c.contact = lever
-      c.boost = c.charge = c.clean = 0
+      if (!keep) c.boost = 0
+      c.charge = c.clean = 0
     }
   }
   // An impulse changes velocity immediately, never the heading itself.
@@ -143,13 +195,20 @@ function clearCharge(c: Car) {
   c.charge = c.chargeDirection = c.chargeUntil = 0
 }
 
-function cornerBoost(c: Car, t: Course, curvature: number, held: boolean, sliding: boolean) {
+function cornerBoost(
+  c: Car,
+  t: Course,
+  curvature: number,
+  held: boolean,
+  sliding: boolean,
+  assisted: boolean,
+) {
   // Repeated releases in one continuous sweeper shouldn't beat a clean exit.
   // A straight or a change of direction opens the next corner.
   if (c.boostedTurn && curvature * c.boostedTurn < 0.0005) c.boostedTurn = 0
   if (c.boostedTurn) return
   // Test after rail resolution so even a strike on the release tick cancels it.
-  if (c.clean <= 0.61 || c.v <= 31 || c.s - c.chargedAt <= 65) {
+  if (c.clean <= 0.61 || c.v <= (assisted ? 20 : 31) || c.s - c.chargedAt <= 65) {
     clearCharge(c)
     return
   }
@@ -175,16 +234,63 @@ function cornerBoost(c: Car, t: Course, curvature: number, held: boolean, slidin
   // Preview credit alone can never arm a boost or prolong a full meter.
   const limit = inTurn ? BOOST_CHARGE : BOOST_CHARGE * 0.4
   if (!inTurn && c.charge >= limit) return
-  c.charge = Math.min(limit, c.charge + DT * Math.abs(c.turn) * 1.5)
+  c.charge = Math.min(limit, c.charge + DT * Math.abs(c.turn) * (assisted ? 1.82 : 1.5))
   c.chargeDirection = direction
   c.chargeUntil = c.ticks + DRIFT_EXIT_TICKS
 }
 
 export function tick(c: Car, t: Course, input: Input, handling: Handling = HANDLING) {
+  const capacity = handling >= 11 ? TANK : 2
   if (c.finish || c.ticks >= MAX_TICKS) return
+  if (c.respawnAt) {
+    c.ticks++
+    if (c.ticks >= c.respawnAt) {
+      const {
+        ticks,
+        s,
+        dist,
+        safe,
+        hits,
+        boosts,
+        peak,
+        resets,
+        stock,
+        reserve,
+        knockdowns,
+        scoredAt,
+        chargedAt,
+        lastBank,
+      } = c
+      Object.assign(c, start(), {
+        ticks,
+        s,
+        dist,
+        safe,
+        hits,
+        boosts,
+        peak,
+        resets,
+        stock,
+        reserve,
+        knockdowns,
+        scoredAt,
+        chargedAt,
+        lastBank,
+        v: 24,
+        immuneUntil: ticks + HZ,
+      })
+    }
+    return
+  }
   if (input.reset) {
     const { safe, ticks, hits, boosts, peak, resets, dist } = c
     Object.assign(c, start(), {
+      knockdowns: c.knockdowns,
+      scoredAt: c.scoredAt,
+      stock: c.stock,
+      reserve: c.reserve,
+      lastBank: c.lastBank,
+      nitroHeld: !!input.nitro,
       safe,
       s: safe,
       ticks,
@@ -206,12 +312,81 @@ export function tick(c: Car, t: Course, input: Input, handling: Handling = HANDL
     heading = nose + c.yawOffset,
     v = c.v
   c.ticks++
-  c.boost = Math.max(0, c.boost - dt)
+  c.boost = Math.max(
+    0,
+    c.boost - dt * (handling >= 8 && c.nitroActive ? BOOST_DURATION / c.burnSeconds : 1),
+  )
+  if (handling >= 15 && c.nitroActive && c.ticks - c.firedAt >= HZ * c.burnSeconds) c.boost = 0
   c.hit = Math.max(0, c.hit - dt)
   c.clean += dt
+  if (handling >= 7) {
+    if (handling >= 12 && c.nitroActive && (input.brake || input.drift)) {
+      c.nitroActive = c.perfect = false
+      c.boost = 0
+    }
+    if (handling >= 11 && !c.boost && c.nitroActive && c.perfect && c.stock < capacity) {
+      c.reserve += 0.35
+      if (c.reserve >= 1) {
+        c.stock++
+        c.reserve = c.stock === capacity ? 0 : c.reserve - 1
+      }
+      c.refundAt = c.ticks
+      c.perfect = false
+    }
+    if (!c.boost) c.nitroActive = false
+    if (
+      handling >= 10 &&
+      input.nitro &&
+      !c.nitroHeld &&
+      c.nitroActive &&
+      !c.rehit &&
+      (handling >= 14 || input.gas) &&
+      !input.brake
+    ) {
+      if (perfectWindow(c)) {
+        c.perfect = true
+        c.perfectAt = c.ticks
+      }
+      // Before the cue, a stray tap shouldn't lock out the timed press.
+      c.rehit = handling < 14 || c.perfect || c.ticks - c.firedAt > PERFECT_CLOSE * HZ
+    }
+    if (
+      input.nitro &&
+      !c.nitroHeld &&
+      (handling < 12 || !input.drift) &&
+      c.stock > 0 &&
+      (!c.boost || (handling >= 14 && !c.nitroActive && c.boost < BOOST_DURATION - 0.12)) &&
+      !c.hit &&
+      !input.brake &&
+      v >= 0 &&
+      input.gas
+    ) {
+      c.stock--
+      c.perfect = false
+      c.rehit = false
+      c.nitroActive = true
+      c.burnSeconds = handling === 7 ? BOOST_DURATION : handling === 8 ? 3.6 : NITRO_SECONDS
+      c.firedAt = c.ticks
+      c.boost = BOOST_DURATION
+    }
+    // Preserve a held activation during the short automatic launch lockout.
+    const pending =
+      handling >= 15 &&
+      !c.nitroActive &&
+      input.gas &&
+      !input.brake &&
+      !input.drift &&
+      c.stock > 0 &&
+      c.boost >= BOOST_DURATION - 0.12
+    c.nitroHeld = !!input.nitro && !pending
+  } else c.stock = 0
   const steer = clamp(input.turn, -1, 1)
   c.turn += (steer - c.turn) * dt * (steer ? 10 : 12)
-  const sliding = (input.drift || input.brake) && Math.abs(c.turn) > 0.32 && v > 31 && c.hit <= 0
+  const sliding =
+    (input.drift || input.brake) &&
+    Math.abs(c.turn) > (handling >= 8 ? 0.19 : 0.32) &&
+    v > (handling >= 8 ? 20 : 31) &&
+    c.hit <= 0
   c.slip += ((sliding ? c.turn : 0) - c.slip) * dt * (sliding ? 6 : 3.9)
   const drift = Math.abs(c.slip)
   const f = smooth(18, 68, v)
@@ -250,6 +425,16 @@ export function tick(c: Car, t: Course, input: Input, handling: Handling = HANDL
       (1 - 0.95 * smooth(49, 78, Math.abs(demand))) *
       (22 + 4.2 * Math.max(0, c.side * side))
   }
+  if (handling >= 8 && !c.onRail && !classic && input.drift && c.turn * p.k > 0 && v > 20) {
+    // Help the slide follow the curve while retaining steering authority.
+    const assist = 0.65 * smooth(0.08, 0.6, drift) * (1 - smooth(31, 55, Math.abs(demand)))
+    if (c.side * c.u > 0) force -= assist * (c.u * 2.35 + c.side * 2.1)
+    // Catch a loaded outside tyre during a boosted slide, never while grinding.
+    if (handling >= 10 && c.nitroActive && c.side * c.u > 0)
+      force -= smooth(1.5, 5.5, Math.abs(c.u)) * drift * (c.u * 4.2 + c.side * 4.1)
+  }
+  if (handling >= 11 && !classic && v > 25 && v < 65 && !c.onRail && steer * p.k > 0 && c.side * c.u > 0)
+    force -= smooth(2, 6, Math.abs(c.u)) * (c.u * 1.6 + c.side * 1.8)
   c.side += force * dt
   // Bank load cannot roll a stationary tyre sideways. Catch the last
   // fraction of lateral motion smoothly as the wheels come to rest.
@@ -274,7 +459,14 @@ export function tick(c: Car, t: Course, input: Input, handling: Handling = HANDL
   const outside = clamp(-p.k * c.u * 28)
   const scrub = smooth(18, 58, Math.abs(demand)) * (2.9 + outside * 6.45) * (1 - 0.73 * drift)
   speed -= 1.01 * drift + 0.22 * Math.abs(c.turn) + 0.013 * Math.abs(c.side) ** 2 + scrub + edge * 1.67
-  if (c.boost > 0 && input.gas && (classic || !input.brake)) speed += 14
+  if (c.boost > 0 && input.gas && (classic || !input.brake))
+    speed += c.nitroActive
+      ? c.perfect
+        ? 32
+        : 20
+      : handling >= 12 && v < 53 && c.boost > BOOST_DURATION - 0.28
+        ? 21
+        : 14
   if (!classic) speed -= saturation * 7
   if (v > 76) speed -= (v - 76) * (c.boost ? 1.6 : 3.4)
   // The brake is a stop first. Holding it alone through a short neutral
@@ -290,7 +482,7 @@ export function tick(c: Car, t: Course, input: Input, handling: Handling = HANDL
     if (c.s <= GRID_BACK) c.v = 0
     speed = (c.v - v) / dt
   } else {
-    c.v = clamp(v + speed * dt, 0, 87)
+    c.v = clamp(v + speed * dt, 0, c.perfect && c.nitroActive ? 94 : Math.max(87, v - dt * 14))
   }
   c.accel = mix(c.accel, speed, 0.08)
   if (crawl || c.slowYaw) {
@@ -301,7 +493,7 @@ export function tick(c: Car, t: Course, input: Input, handling: Handling = HANDL
     c.slowYaw = difference - clamp(difference, -travel, travel)
   }
   if (physical) {
-    rails(c, heading, dt)
+    rails(c, heading, dt, handling >= 11 && c.nitroActive)
     // At parking speed the final contact angle becomes part of the
     // steering arc. It must not vanish as the impact animation expires.
     if (handling >= 5 && c.yawOffset && Math.abs(c.v) < 12) {
@@ -314,17 +506,64 @@ export function tick(c: Car, t: Course, input: Input, handling: Handling = HANDL
       c.v *= classic ? 0.79 : 0.65
       c.hits++
     }
+    c.railAt = c.ticks
     c.hit = 0.46
     c.impact = 1
     c.u = Math.sign(c.u) * (LIMIT - 0.02)
     c.side = -Math.sign(c.u) * Math.max(3.5, Math.abs(c.side) * 0.54)
-    c.boost = 0
+    if (handling < 11 || !c.nitroActive) c.boost = 0
     c.charge = 0
     c.clean = 0
     c.v = Math.sign(c.v) * Math.max(0, Math.abs(c.v) - 14 * dt)
   }
   if (handling >= 6) {
-    cornerBoost(c, t, p.k, input.drift, sliding)
+    const before = c.boosts
+    const remaining = c.boost
+    // Short drifts can carry credit into the next bend. Only a clean
+    // full release also triggers the exit kick.
+    if (
+      handling < 12 &&
+      handling >= 8 &&
+      !input.drift &&
+      c.charge > 0 &&
+      c.charge < BOOST_CHARGE &&
+      c.clean > 0.61 &&
+      c.ticks <= c.chargeUntil &&
+      c.stock < capacity &&
+      c.s - c.lastBank > 65 &&
+      p.k * c.chargeDirection > DRIFT_CURVATURE
+    ) {
+      c.reserve += c.charge / BOOST_CHARGE
+      c.lastBank = c.s
+      if (c.reserve >= 1) {
+        c.bankReward = true
+        c.stockBefore = c.stock
+        c.stock++
+        c.reserve = c.stock === capacity ? 0 : c.reserve - 1
+        c.earnedAt = c.ticks
+      }
+    }
+    if (handling >= 12 && sliding && c.stock < capacity) {
+      c.reserve += dt * (0.16 + 0.33 * Math.abs(c.turn)) * clamp(v / 42, 0.45, 1)
+      if (c.reserve >= 1) {
+        c.stockBefore = c.stock++
+        c.reserve = c.stock === capacity ? 0 : c.reserve - 1
+        c.bankReward = true
+        c.earnedAt = c.ticks
+      }
+    }
+    cornerBoost(c, t, p.k, input.drift, sliding, handling >= 8)
+    if (handling >= 7 && c.boosts > before) {
+      c.bankReward = false
+      c.stockBefore = c.stock
+      c.stock = Math.min(capacity, c.stock + 1)
+      if (c.stock === capacity) c.reserve = 0
+      c.earnedAt = c.ticks
+      if (handling >= 8 && c.nitroActive) c.boost = remaining
+      else c.nitroActive = false
+    }
+    if (!c.boost) c.nitroActive = false
+    if (!c.nitroActive) c.perfect = false
   } else {
     // Preserve the automatic release and brake-only charging on old tapes.
     if (sliding && p.k * c.turn > 0.0015 && c.clean > 0.61 && c.s - c.chargedAt > 65)
@@ -338,6 +577,18 @@ export function tick(c: Car, t: Course, input: Input, handling: Handling = HANDL
       c.charge = 0
     }
   }
+  // Filter at the physics rate so a contact never snaps the lens closed.
+  const targetBoost = smooth(0, 0.34, c.boost) * (c.nitroActive ? (c.perfect ? 1.22 : 1) : 0.38)
+  // Damped boom. Keep the response independent of the rendering rate.
+  const spring = targetBoost > c.cameraBoost ? 11 : 9
+  c.boostVelocity += dt * (spring * spring * (targetBoost - c.cameraBoost) - 1.7 * spring * c.boostVelocity)
+  c.cameraBoost += dt * c.boostVelocity
+  const preview = t.at(c.s + Math.max(8, c.v * 0.32))
+  c.cameraBend += (clamp((p.k + preview.k * 2) * 22, -1, 1) - c.cameraBend) * dt * 7
+  c.cameraBank += (p.bank - c.cameraBank) * dt * 9
+  c.cameraLoad += (clamp(c.accel / 30, -1, 1) - c.cameraLoad) * dt * 5
+  c.cameraLift += (clamp(c.side / 10, -1, 1) - c.cameraLift) * dt * 6
+  c.cameraSlip += (c.slip - c.cameraSlip) * dt * 8
   // Convert tyre path length to centreline station, taking the inside line
   // seriously. Past a rail only the lost speed and elapsed time carry on.
   if (handling >= 3 && c.v === 0) c.side = 0
@@ -381,4 +632,18 @@ export function pilot(c: Car, t: Course, style = 0): Input {
   )
   const drift = Math.abs(turn) > 0.48 && c.v > 55 && p.k * turn > 0.0015
   return { gas: true, turn, drift, brake: false, reset: false }
+}
+
+// Integrate a fast initial slide with drag. Slow the player's wreck in
+// presentation time only, so controls return on the original five-second tick.
+export function wreckTravel(c: Car, player: boolean) {
+  if (!c.respawnAt) return 0
+  const age = (c.ticks - c.wreckAt) / HZ
+  const drag = player ? 0.21 : 0.44
+  const elapsed = player ? age * 0.43 : age
+  return c.wreckSpeed * drag * (1 - Math.exp(-elapsed / drag))
+}
+
+export function strikeRate(age: number) {
+  return age >= 0 && age < 0.34 ? 0.32 + 0.68 * smooth(0.045, 0.34, age) : 1
 }

@@ -1,7 +1,7 @@
+import { gameLogo } from './identity.ts'
 import './results.css'
 import type { Year } from './calendar.ts'
 import { time } from './drive.ts'
-import { svgMark } from './identity.ts'
 import { circuitName } from './labels.ts'
 import { byline, navigation } from './navigation.ts'
 import { battle, totals, type Cup } from './replay.ts'
@@ -28,7 +28,15 @@ const share = (first = false) => button('share', 'Share', 'link', first ? 'prima
 const controls = (buttons: string, below = '') =>
   `<div class="finish-controls"><div>${buttons}</div>${below}</div>`
 
-export function results(cup: Cup, leg: number, slot: 'a' | 'b', isBest: boolean, ranked = false) {
+export function results(
+  cup: Cup,
+  leg: number,
+  slot: 'a' | 'b',
+  isBest: boolean,
+  ranked = false,
+  place = 0,
+  stats?: { peak: number; knockdowns: number },
+) {
   const own = cup[slot][leg]
   const other = cup[slot === 'a' ? 'b' : 'a'][leg]
   const pair = cup.tracks.length === 2
@@ -47,12 +55,17 @@ export function results(cup: Cup, leg: number, slot: 'a' | 'b', isBest: boolean,
     buttons = controls(retry('again') + share(), button('scores', 'Split times', undefined, 'splits'))
   } else {
     const label = pair ? (leg ? 'Away time' : 'Home time') : isBest ? 'Personal best' : 'Your time'
-    heading = lap(own.ms, other ? outcome(own.ms - other.ms) : label, '', track)
+    heading = lap(
+      own.ms,
+      other ? outcome(own.ms - other.ms) : place ? (place === 1 ? 'Victory' : 'Race complete') : label,
+      '',
+      track,
+    )
     buttons = controls(
       pair
         ? (leg ? share(true) : button('next', 'Race away', 'arrow', 'primary', true)) +
             button('rematch', 'Retry', 'repeat', 'secondary')
-        : retry() + share(),
+        : retry() + button('watch', 'Replay', 'play', 'secondary') + share(),
     )
   }
   const item = (action: string, label: string) => button(action, label, undefined, 'item')
@@ -66,10 +79,11 @@ export function results(cup: Cup, leg: number, slot: 'a' | 'b', isBest: boolean,
     item('file', 'Save replay') +
     '<hr>' +
     item('options', 'Settings')
-  return `<div class="page finish">
+  return `<div class="page finish photo-result">
     <main>
-      <button class="go-home" data-do="home" aria-label="Home" title="Home">${svgMark()}</button>
+      <button class="go-home" data-do="home" aria-label="Home" title="Home">${gameLogo}</button>
       ${heading}
+      ${stats && !pair ? `<div class="race-strip"><span>${place ? 'P' + place + ' / 8' : 'SOLO'}</span><span>${Math.round(stats.peak * 3.6)} KM/H <small>PEAK</small></span>${place ? `<span>${stats.knockdowns} <small>KO</small></span>` : ''}</div>` : ''}
       ${buttons}
       ${
         ranked

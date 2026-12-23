@@ -6,10 +6,10 @@ import { offset, type Knot, type Course } from './course.ts'
 import { MeshBuilder, type Point } from './mesh.ts'
 import { TrackLights } from './lighting.ts'
 const porcelain = 0xefe9d2,
-  metal = 0x799089,
-  dark = 0x0b302c,
-  lime = 0xd6ff4e,
-  coral = 0xff4b23
+  metal = 0x778088,
+  dark = 0x18232b,
+  lime = 0xd5df8b,
+  coral = 0xe47453
 const color = (c: number) => '#' + c.toString(16).padStart(6, '0')
 const pad = (v: number) => ('0' + v).slice(-2)
 const pt = (p: Knot, z: number, h: number, d = 0) => offset(p, z, h - z * p.bank, d)
@@ -25,7 +25,7 @@ function labelsAtlas() {
   const W = 512,
     H = 144
   c.width = 4 * W
-  c.height = 14 * H
+  c.height = 15 * H
   const g = c.getContext('2d')!
   const tex = new T.CanvasTexture(c)
   tex.colorSpace = T.SRGBColorSpace
@@ -86,13 +86,25 @@ function labelsAtlas() {
       v = h - height / 2
     panel(id, [pt(p, a, u, f), pt(p, b, u, f), pt(p, b, v, f), pt(p, a, v, f)], ink)
   }
+  const partner = new Image()
+  partner.onload = refresh
+  partner.src = '/nfs-unbound.png'
+  const partnerInk: Ink = (g, w, h) => {
+    g.fillStyle = color(porcelain)
+    g.fillRect(0, 0, w, h)
+    if (partner.naturalWidth) {
+      const height = h * 0.54
+      const width = (height * partner.naturalWidth) / partner.naturalHeight
+      g.drawImage(partner, (w - width) / 2, (h - height) / 2, width, height)
+    }
+  }
   function flush() {
     refresh()
     const mat = new T.MeshBasicMaterial({ map: tex, side: T.DoubleSide })
     document.fonts.ready.then(refresh)
     return board.mesh(mat)
   }
-  return { front, panel, flush, refresh }
+  return { front, panel, flush, refresh, partnerInk }
 }
 function monthInk(month: string, year: string): Ink {
   return (g, w, h) => {
@@ -453,14 +465,14 @@ export function architecture(t: Course) {
       m.material(dark).box(P(9.35, height * 0.5), 0.79, height, 0.83, p.yaw)
       m.material(dark).box(P(5.8, height), 0.96, 2.11, 6.87, p.yaw)
       atlas.front(
-        'title',
+        j > 0 ? 'partner' : 'title',
         p,
         j * (finish ? 6.79 : 5.97),
         height,
         -0.521,
         finish ? 4.72 : 6.5,
         finish ? 1.44 : 1.86,
-        logoInk,
+        j > 0 ? atlas.partnerInk : logoInk,
       )
       lit.material(finish ? lime : coral).box(P(9.22, height + 1), 0.92, 0.43, 0.74, p.yaw)
     }
@@ -494,12 +506,12 @@ export function architecture(t: Course) {
         }`,
         fragmentShader: `uniform float on;varying vec2 q;
         void main(){
-          float d=length(q);
+          float strength=abs(on);float d=length(q);
           float led=1.-smoothstep(.2,.465,length(fract(q*14.+.5)-.5));
           float inside=1.-smoothstep(.443,.467,d);
-          vec3 glass=mix(vec3(.128,.037,.027)+vec3(.16,.042,.014)*led,vec3(1.,.075,.019)+vec3(.61,.335,.086)*led+vec3(.36,.22,.02)*(1.-smoothstep(0.,.4,d)),on);
+          vec3 glass=mix(vec3(.128,.037,.027)+vec3(.16,.042,.014)*led,vec3(1.,.075,.019)+vec3(.61,.335,.086)*led+vec3(.36,.22,.02)*(1.-smoothstep(0.,.4,d)),strength);
           vec3 color=mix(vec3(1.,.075,.011),glass,inside);
-          float alpha=inside+(1.-inside)*on*.64*exp(-max(d-.42,0.)*2.83)*(1.-smoothstep(1.,1.33,d));
+          if(on<0.) color=color.grb;float alpha=inside+(1.-inside)*strength*.64*exp(-max(d-.42,0.)*2.83)*(1.-smoothstep(1.,1.33,d));
           gl_FragColor=vec4(color,alpha);
         }`,
       }),
@@ -516,8 +528,8 @@ export function architecture(t: Course) {
   model.castShadow = true
   frame.castShadow = true
   group.add(model, lit.mesh(paint), frame, signal, atlas.flush())
-  function setLights(intensity: Float32Array) {
-    lamps.forEach((m, i) => (m.material.uniforms.on.value = intensity[i]))
+  function setLights(intensity: Float32Array, green = false) {
+    lamps.forEach((m, i) => (m.material.uniforms.on.value = green ? -1 : intensity[i]))
   }
   return { group, setLights, refresh: atlas.refresh, lights }
 }

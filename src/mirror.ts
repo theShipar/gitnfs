@@ -13,13 +13,54 @@ export function mirrorBox(W: number, H: number) {
   const font = clamp(41 * ui, W < 690 ? 26 : 34, 58)
   const left = Math.ceil(pad + font * 3.96 + 29)
   const right = Math.floor(W - pad - 54)
-  const w = Math.min(right - left, Math.round(clamp(W * 0.3, 186, 410)))
+  const w = Math.min(right - left, Math.round(clamp(W * 0.34, 186, 465)))
   const x = Math.max(left, Math.round((W - w) / 2))
-  const h = Math.round(clamp(w / 3.72, 38, Math.max(38, H * 0.106)))
+  const h = Math.round(clamp(w / 3.72, 38, Math.max(38, H * 0.12)))
   return { x, y: Math.round(pad - 1), w, h }
 }
 export type MirrorBox = ReturnType<typeof mirrorBox>
 
+// Shared contour for the camera aperture and the HUD bezel.
+export const aperture = [
+  [0.035, 0.05],
+  [0.22, 0.01],
+  [0.78, 0.01],
+  [0.965, 0.05],
+  [0.993, 0.12],
+  [1, 0.24],
+  [0.963, 0.77],
+  [0.939, 0.91],
+  [0.9, 0.96],
+  [0.57, 0.96],
+  [0.53, 1],
+  [0.47, 1],
+  [0.43, 0.96],
+  [0.1, 0.96],
+  [0.061, 0.91],
+  [0.037, 0.77],
+  [0, 0.24],
+  [0.007, 0.12],
+]
+function glass() {
+  const geo = new T.BufferGeometry()
+  const pts = [[0.5, 0.5], ...aperture]
+  geo.setAttribute(
+    'position',
+    new T.Float32BufferAttribute(
+      pts.flatMap(([u, v]) => [2 * u - 1, 1 - 2 * v, 0]),
+      3,
+    ),
+  )
+  geo.setAttribute(
+    'uv',
+    new T.Float32BufferAttribute(
+      pts.flatMap(([u, v]) => [u, 1 - v]),
+      2,
+    ),
+  )
+  geo.setIndex(aperture.flatMap((_, i) => [0, ((i + 1) % aperture.length) + 1, i + 1]))
+  return geo
+}
 // One small rear-facing pass reuses the scene and its shadow map. No
 // duplicate world, readback to the CPU, or second sea reflection.
 export function createMirror() {
@@ -29,7 +70,7 @@ export function createMirror() {
   image.texture.offset.x = 1
   const raw = new T.Camera()
   const panel = new T.Mesh(
-    new T.PlaneGeometry(2, 2),
+    glass(),
     new T.MeshBasicMaterial({ map: image.texture, depthTest: false, depthWrite: false }),
   )
   panel.frustumCulled = false
@@ -63,7 +104,7 @@ export function createMirror() {
       const gap = ghost ? c.s - ghost.s : 0
       cars.ghost.visible = gap > 0 && gap < 260
       cars.ghostOpacity.value = 0.88 * smooth(0, 2.4, gap)
-      smoke.value = image.height * 1.6
+      smoke.value = image.height * 0.76
       lens.linear.value = 1
       world.ocean.draw(renderer, world.scene, rear, false, image)
       renderer.setRenderTarget(null)

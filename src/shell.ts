@@ -1,6 +1,6 @@
 import './menus.css'
 import { circuitName } from './labels.ts'
-import { svgMark } from './identity.ts'
+import { gameLogo } from './identity.ts'
 import { featuredRace } from './feature.ts'
 import { time } from './drive.ts'
 import type { Cup } from './replay.ts'
@@ -38,7 +38,7 @@ export const button = (action: string, label: string, i?: Icon, cls = 'link', af
   `<button type="button" class="${cls}" data-do="${action}" aria-label="${label}" title="${label}">${i && !after ? icon(i) : ''}${cls.includes('only') ? '' : label}${i && after ? icon(i) : ''}</button>`
 export const btn = (a: string, title: string, i: Icon = 'arrow') => button(a, title, i, 'btn', true)
 export const close = button('close', 'Close', 'close', 'only')
-export const word = '<div class="word" role="img" aria-label="git.gp">' + svgMark() + '</div>'
+export const word = `<div class="word">${gameLogo}</div>`
 function head(sound: boolean) {
   return `<header>${button('home', 'Home', 'back')}
     <div class="actions">
@@ -103,20 +103,21 @@ export function guide(touch: boolean) {
   const keyboard = `<div class="keys">
       <span>Throttle / brake</span>${caps('W', 'S', '↑', '↓')}
       <span>Steer</span>${caps('A', 'D', '←', '→')}
-      <span>Drift</span>${caps('Shift')}
+      <span>Drift</span>${caps('Shift', 'M')}
+      <span>Nitro</span>${caps('Space')}
       <span>Restart</span>${caps('R')}
-      <span>Pause / map / photo</span>${caps('Esc', 'M', 'F')}
+      <span>Pause / map / photo</span>${caps('Esc', 'G', 'F')}
       <span>Camera / mirror / night</span>${caps('V', 'B', 'N')}
     </div>`
   const phone = `<p>On touchscreens the car accelerates for you. Slide one thumb between the arrows to steer. Use the other for Brake and Drift. Hold the turn sign to look back.</p>`
   return `<h2>How to drive</h2>
     ${touch ? phone : keyboard}
-    <p>Brake to the speed shown when a turn sign goes red. Hold ${touch ? 'Drift' : 'Shift'} as you steer into the bend. Once the meter turns lime, release as you straighten up for a boost.</p>
+    <p>Brake to the speed shown when a turn sign goes red. Hold ${touch ? 'Drift' : 'Shift or M'} as you steer into the bend. Once the meter turns lime, release as you straighten up for a boost and a nitro refill. Each charge lasts 10 seconds. Start with one and store up to three. Use ${touch ? 'N₂O' : 'Space'} under throttle. Release and tap again 1.2–2.5 seconds later for Perfect Nitro. Braking or drifting cancels the burn. Finish a perfect burn to recover 35% of a bottle. Hold S to brake, then reverse.</p>
     <p>${touch ? 'Keep braking' : 'Release the throttle and keep braking'} through a stop to reverse. The mirror opens automatically.</p>
     <div class="instructions">
       <details><summary>${touch ? 'Keyboard' : 'Touch'} and gamepad</summary>
         ${touch ? keyboard : phone}
-        <p>On a gamepad, steer with the left stick. Use RT for gas, LT to brake and A to drift. Hold the left bumper to look back.</p>
+        <p>On a gamepad, steer with the left stick. Use RT for gas, LT to brake and A to drift. RB fires nitro. Hold the left bumper to look back.</p>
       </details>
       <details><summary>Tracks and fastest laps</summary>
         <p>Active days become towers. Quiet days become water. Each arch marks one day of your longest streak.</p>
@@ -127,16 +128,16 @@ export function guide(touch: boolean) {
     ${actions(btn('close', 'Done') + button('challenge', 'Race the demo ghost', undefined, 'outline'))}`
 }
 export const pause = (watch: boolean, practice: boolean, grid: boolean, ghost?: boolean) =>
-  `<div class="pause-title"><h2>Paused</h2>${button('options', 'Settings', 'settings', 'only')}</div>
+  `<div class="pause-brand">${gameLogo}</div><div class="pause-title"><h2>Paused</h2>${button('options', 'Settings', 'settings', 'only')}</div>
     <div class="pause-main">${button('resume', 'Resume', undefined, 'primary')}${grid ? '' : button('rematch', 'Restart', undefined, 'secondary')}</div>
     ${ghost === undefined ? '' : `<button type="button" class="ghost-switch" data-do="ghost" role="switch" aria-checked="${ghost}">Show ghost car<span aria-hidden="true"></span></button>`}
     <div class="pause-links">${button('raceMenu', 'Race tools')}${practice ? button('endPractice', 'Race data') : button(watch ? 'endwatch' : 'home', watch ? 'Exit replay' : 'Leave race')}</div>`
 
-export const raceMenu = (watch: boolean, practice: boolean, onboard: boolean) =>
+export const raceMenu = (watch: boolean, practice: boolean, nextCamera: string) =>
   `<h2>Race tools</h2>
     <div class="race-menu">
       ${button('map', 'Year map')}
-      ${watch ? '' : button('view', onboard ? 'Chase camera' : 'Cockpit camera') + (practice ? '' : button('recover', 'Recover car'))}
+      ${watch ? '' : button('view', nextCamera + ' camera') + (practice ? '' : button('recover', 'Recover car'))}
     </div>`
 export const config = (
   o: {
@@ -145,6 +146,7 @@ export const config = (
     motion: boolean
     gas: boolean
     quality: string
+    art: string
     night: boolean
   },
   files = false,
@@ -168,6 +170,7 @@ export const config = (
         '></label>',
     )
     .join('')}
+    <label>Art style<select id="art">${['Original', 'Stylized', 'Maximum'].map((q) => '<option ' + (o.art === q ? 'selected' : '') + '>' + q + '</option>').join('')}</select></label>
     <label>Graphics<select id="quality">${['Auto', 'High', 'Low'].map((q) => '<option ' + (o.quality === q ? 'selected' : '') + '>' + q + '</option>').join('')}</select></label>
   </div>
   ${
@@ -184,6 +187,7 @@ export const raceTools = (touch: boolean, watching: boolean, live = false) => `<
     touch && !watching
       ? `<div class="pads">
     <div><button aria-label="Left" data-key="ArrowLeft">${icon('back')}</button><button aria-label="Right" data-key="ArrowRight">${icon('arrow')}</button></div>
+    <button class="nitro-pad" aria-label="Nitro" data-key="Space">N₂O</button>
     <div><button aria-label="Drift" data-key="ShiftLeft">Drift</button><button aria-label="Brake" data-key="ArrowDown">Brake</button></div>
     </div>`
       : ''

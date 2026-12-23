@@ -1,12 +1,10 @@
 import './game.css'
 import './cover.css'
 import { mountCover } from './cover.ts'
-import { svgMark } from './identity.ts'
+import { gameLogo } from './identity.ts'
 import { githubOwner, profileName } from './conditions.ts'
 import { capture, startAnalytics } from './analytics.ts'
 
-// No graphics code on a cold visit. The first sign of intent can fetch the
-// game in parallel with typing, without creating a WebGL context.
 const ui = document.getElementById('ui')!
 type Game = ReturnType<(typeof import('./main.ts'))['startGame']>
 const physical = new Set<string>()
@@ -20,6 +18,8 @@ const driveKeys = new Set([
   'KeyD',
   'KeyW',
   'KeyB',
+  'KeyM',
+  'Space',
   'ShiftLeft',
   'ShiftRight',
 ])
@@ -55,6 +55,11 @@ function landing() {
     },
   )
   fitViewport()
+  const scene = ui.querySelector<HTMLElement>('.attract')
+  if (scene && matchMedia('(min-width:901px) and (prefers-reduced-motion:no-preference)').matches)
+    void game()
+      .then((app) => app.preview(scene))
+      .catch(() => {})
 }
 
 // Some phone keyboards cover the bottom of a fixed layout. Keep the
@@ -79,7 +84,7 @@ function failed() {
 
 function openLink(login?: URLSearchParams) {
   const boot = document.getElementById('boot')
-  if (boot) boot.innerHTML = '<span role="status" aria-label="Loading git.gp">' + svgMark() + '</span>'
+  if (boot) boot.innerHTML = '<span role="status" aria-label="Loading git.gp">' + gameLogo + '</span>'
   game()
     .then((app) => app.boot(login))
     .catch(failed)

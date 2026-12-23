@@ -6,7 +6,7 @@ export const LIGHT_ONE = 5.55
 export const LIGHT_STEP = 0.32
 export const GO = 7.5
 const RED = LIGHT_ONE + 4 * LIGHT_STEP + 0.08
-const INTERVAL = 0.49
+const INTERVAL = 0.78
 const FULL = LIGHT_ONE + 4.25 * INTERVAL
 
 export function gridPhase(seconds: number, duration: number) {

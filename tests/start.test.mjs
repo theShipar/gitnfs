@@ -171,7 +171,7 @@ test('all five lamps hold at full power until the start tick and go dark togethe
       previous = phase
     }
     for (let n = 0; n <= 5; n++) {
-      startLights(gridPhase(5.25 + 0.49 * n, seconds), signal)
+      startLights(gridPhase(5.05 + 0.78 * n, seconds), signal)
       assert.deepEqual(
         Array.from(signal),
         Array.from({ length: 5 }, (_, i) => Number(i < n)),
@@ -179,7 +179,7 @@ test('all five lamps hold at full power until the start tick and go dark togethe
     }
     for (const hz of [30, 60, 120, 144]) {
       const start = Math.ceil(seconds * hz - 1e-7)
-      for (let tick = Math.ceil(7.64 * hz); tick <= start + 1; tick++) {
+      for (let tick = Math.ceil(8.87 * hz); tick <= start + 1; tick++) {
         startLights(gridPhase(tick / hz, seconds), signal)
         assert(signal.every((value) => value === Number(tick < start)))
       }
@@ -266,7 +266,7 @@ test('reversing over a checkpoint cannot make recovery a shortcut. Splits still 
 })
 
 test('pre-reverse .gp replays can still hold the brake for seconds without rolling back', () => {
-  const rec = new Recorder(t)
+  const rec = new Recorder(t, 1) // Generate the fixture with the original handling model.
   const delay = 3 * HZ
   for (let i = 0; i < delay; i++) rec.step(idle())
   while (!rec.car.finish && rec.car.ticks < 16000) rec.step(pilot(rec.car, t))

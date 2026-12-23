@@ -1,3 +1,4 @@
+import { wreckTravel } from './drive.ts'
 import { visibility } from './visibility.ts'
 import { architecture } from './architecture.ts'
 import { coast } from './coast.ts'
@@ -6,10 +7,11 @@ import { lens, prepareOptics } from './lens.ts'
 import { ocean, lighting, fogColor, uniforms, sunVector } from './sea.ts'
 import { createCars, type Ghost } from './car.ts'
 import { direct, finishWidth, paperWidth } from './director.ts'
+import { BOOST_CHARGE, BOOST_DURATION } from './drive.ts'
 import * as T from 'three'
 import { city } from './city.ts'
 import { road } from './road.ts'
-import { type Course } from './course.ts'
+import { offset, type Course } from './course.ts'
 import { mix, smooth } from './calendar.ts'
 import { startLights } from './grid.ts'
 import type { Car } from './drive.ts'
@@ -32,11 +34,14 @@ export class World {
   furniture!: T.Group
   circuit!: ReturnType<typeof architecture>
   coast!: ReturnType<typeof coast>
+  pack: import('./pack.ts').Pack = []
   cars = createCars()
   readonly signal = new Float32Array(5)
   fx = effects(this.cars.playerRig)
   ocean = ocean(this.gridColor)
   lens = lens()
+  art = 'Original'
+  chasing = true
   optics = true
   rearView = false
   night = false
@@ -68,6 +73,8 @@ export class World {
     this.scene.environment = lighting()
     this.scene.add(this.fx.group)
     this.scene.add(
+      this.cars.wakes,
+      this.cars.traffic,
       this.cars.vehicle,
       this.cars.ghost,
       this.sun,
@@ -125,6 +132,26 @@ export class World {
     ambient?: number,
     compact = false,
   ) {
+    const finishTime = outro
+    // Let the model run beyond the timing beam without moving the recorded finish.
+    const photo = c.finish && outro > 0 && (compact || !reduced)
+    if (photo) {
+      const brake = Math.min(1, finishTime / 1.82)
+      const roll = Math.min(14, c.v * 0.235) * (1 - (1 - brake) ** 3)
+      c = {
+        ...c,
+        s: c.s + roll,
+        dist: c.dist + roll,
+        v: c.v * (1 - brake) ** 2,
+        accel: -17 * Math.sin(Math.PI * brake),
+        boost: 0,
+        nitroActive: false,
+        cameraBoost: 0,
+        hit: 0,
+      }
+      outro = compact ? 0 : 3.3 * smooth(1.66, 3.3, finishTime)
+      ghost = undefined
+    }
     this.compact = compact
     const camera = this.camera,
       t = this.track
@@ -133,6 +160,16 @@ export class World {
     const overview = intro < 4.64 || outro > 0.74
     // Extend both batches before the shared shadow pass so the mirror
     // has the skyline behind us at the end of a long straight.
+    const art = this.art === 'Original' ? 0 : this.art === 'Stylized' ? 0.62 : 1
+    uniforms.edition.value = art * smooth(0.16, 0.84, f)
+    const elapsedBoost = BOOST_DURATION - c.boost
+    uniforms.impulse.value.set(
+      c.s + elapsedBoost * 82,
+      reduced || this.rearView || outro
+        ? 0
+        : art * smooth(0.06, 0.32, c.boost) * smooth(0, 0.09, elapsedBoost),
+    )
+    uniforms.ignition.value = c.nitroActive ? 1 : 0
     this.city.update(f, c.s, this.high, overview, this.rearView)
     this.visible(t.at(c.s).x, this.high, overview, this.rearView)
     this.coast.update(f, c.s, this.renderer.domElement.height, reduced, this.high)
@@ -175,7 +212,7 @@ export class World {
     this.circuit.lights.group.visible = night > 0.3
     this.circuit.group.scale.y = smooth(0.44, 0.847, f)
     startLights(intro, this.signal)
-    this.circuit.setLights(this.signal)
+    this.circuit.setLights(this.signal, intro >= 7.5 && c.ticks < 120)
     this.cars.vehicle.visible = f > 0.36
     const p = t.at(c.s)
     const light = this.circuit.lights
@@ -185,9 +222,75 @@ export class World {
       light.sample(c.s, 2),
       light.sample(c.s, 3),
     )
+    this.cars.race(t, c, f > 0.36 && !photo ? this.pack : [], this.renderer.domElement.height, reduced)
     this.cars.drive(t, c, ghost, this.signal, this.high, reduced)
-    this.fx.update(t, c, this.renderer.domElement.height, f > 0.8 && !reduced, trace)
-    direct(camera, c, t, this.W, this.H, intro, outro, reduced, compact)
+    this.lens.ink.value = art * smooth(0.18, 0.93, f)
+    this.fx.style.value.set(art, c.charge / BOOST_CHARGE, Math.floor(c.ticks / 9))
+    this.fx.update(t, c, this.renderer.domElement.height, f > 0.8 && !reduced && !photo, trace)
+    direct(camera, c, t, this.W, this.H, intro, outro, reduced, compact, reduced ? 0 : art)
+    if (art && !reduced && this.chasing && !this.rearView && intro >= 7.5 && !finishTime) {
+      const kick = c.nitroActive
+        ? smooth(0, 18, c.ticks - c.firedAt) * smooth(84, 18, c.ticks - c.firedAt)
+        : smooth(1.17, 1.5, c.boost) * smooth(1.61, 1.52, c.boost)
+      camera.rotateZ(
+        art * (0.026 * c.cameraSlip + 0.042 * Math.sign(c.u) * c.impact * smooth(0.23, 0.46, c.hit)),
+      )
+      camera.fov += art * (c.nitroActive ? 1.5 : 0.9) * kick
+      camera.updateProjectionMatrix()
+    }
+    // Stay on the inside of the barrier. Ease the camera along a circular
+    // rail so a broadside pass never cuts through the centre of the car.
+    const age = (c.ticks - c.wreckAt) / 120
+    const wreck = c.respawnAt && !reduced && !this.rearView && age < 3.25
+    const strikeAge = (c.ticks - c.scoredAt) / 120
+    const strike = !wreck && !photo && !reduced && !this.rearView && strikeAge < 0.55
+    if (photo || wreck || strike) {
+      const side = strike ? -Math.tanh(c.u * 0.3) : c.u > 0 ? -1 : 1
+      const arc = smooth(0, 1, 1 - (1 - Math.min(1, finishTime / 3.3)) ** 1.55)
+      const angle = arc * 2.43
+      const radius = 7.55 - 1.15 * arc
+      const lift = smooth(0, 0.84, age)
+      const travel = wreckTravel(c, true)
+      const target = strike
+        ? this.pack.find((r) => r.car.respawnAt && r.car.wreckAt === c.scoredAt)?.car
+        : undefined
+      const impact = target ? t.at(target.s + wreckTravel(target, false)) : p
+      const centre = target ? (target.u + c.u) * 0.5 : c.u
+      const eye = wreck
+        ? offset(p, c.u + side * 5.3 * lift, 2.55 + 0.45 * lift, -7 + lift * 3 + travel)
+        : strike
+          ? offset(impact, centre + side * 4.2, 3.15, -7.7)
+          : offset(
+              p,
+              c.u + side * radius * Math.sin(angle),
+              2.6 - 1.66 * smooth(0, 1.52, finishTime) + 0.45 * smooth(1.6, 3.3, finishTime),
+              -radius * Math.cos(angle),
+            )
+      const focus = wreck
+        ? offset(p, c.u, 1.55 + 1.25 * lift, Math.max(5.8 * lift, travel))
+        : offset(impact, centre, strike ? 1.68 : 0.84, strike ? 1 : 0)
+      const weight = wreck
+        ? smooth(0, 0.45, age) * smooth(3.25, 1.85, age)
+        : strike
+          ? smooth(0, 0.12, strikeAge) * smooth(0.55, 0.19, strikeAge)
+          : smooth(0, 0.53, finishTime) * (compact ? 1 : smooth(2.06, 1.66, finishTime))
+      const base = camera.quaternion.clone()
+      // Blend complete poses. A moving eye looking back at the old target
+      // can otherwise turn 180 degrees as the player overtakes the wreck.
+      const origin = camera.position.clone()
+      camera.position.copy(eye)
+      camera.up.set(0, 1, 0)
+      camera.lookAt(focus.x, focus.y, focus.z)
+      camera.rotateZ(side * (wreck ? 0.105 * lift : strike ? 0.052 : 0.055 * Math.sin(angle)))
+      camera.quaternion.slerp(base, 1 - weight)
+      camera.position.lerp(origin, 1 - weight)
+      camera.fov = mix(
+        camera.fov,
+        (wreck || strike ? 62 : 55 - 10 * arc) + Math.min(45, Math.max(0, this.H / this.W - 0.8) * 34),
+        weight,
+      )
+      camera.updateProjectionMatrix()
+    }
     const span = smooth(55, 1560, camera.position.y)
     const radius = 165 + span * 2360
     const focus = this.sun.target.position

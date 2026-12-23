@@ -58,3 +58,9 @@ export function wordmark(
   }
   g.restore()
 }
+
+export const gameLogo = `<div class="game-logo" role="img" aria-label="GitGP × NFS Unbound">
+        <div class="signature">${svgMark()}</div>
+        <span class="cross"></span>
+        <span class="unbound"></span>
+      </div>`

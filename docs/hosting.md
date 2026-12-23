@@ -18,7 +18,7 @@ You can race without signing in. Each profile gets a new ranked track at midnigh
 
 ### Enable named records
 
-1. Register a [GitHub OAuth App](https://github.com/settings/developers) with the homepage and callback set to the production origin with a trailing slash. Here both are `https://git-gp.vercel.app/`. Leave the device flow disabled. A separate app is appropriate for a different origin.
+1. Register a [GitHub OAuth App](https://github.com/settings/developers) with the homepage and callback set to the production origin with a trailing slash. Here both are `https://gitnfs.vercel.app/`. Leave the device flow disabled. A separate app is appropriate for a different origin.
 2. Set `GITHUB_OAUTH_CLIENT_ID` and the sensitive `GITHUB_OAUTH_CLIENT_SECRET` only in the server’s production environment. For another host, also set `GITHUB_OAUTH_ORIGIN` to that origin, including its scheme and port. Never prefix secrets with `VITE_`. The credentials are separate from any calendar token.
 3. Connect a private Vercel Blob store to production and redeploy. The integration supplies the server token. Local development and single-process Node hosting use `.work/records` instead. Keep that directory on persistent storage.
 4. Check `GET /api/record?user=octocat` on the configured host. It returns the UTC race date in `day`, a record or `null`, and the public OAuth client ID when sign-in is enabled. Missing credentials or an unrelated preview host disable publishing.
@@ -33,7 +33,7 @@ Conditional writes compare the latest ETag and preserve the first finish in a ti
 
 With the development server running, use `node tools/world.mjs` to exercise a disposable leaderboard and simulated GitHub authorization in independent browsers. `node tools/results.mjs` checks profile links, posters, sharing and the finish grid without publishing anything.
 
-After a production release, run `GP_URL=https://git-gp.vercel.app node tools/results.mjs signin` to check the public sign-in configuration. The test uses a simulated first-place finish and intercepts the redirect to GitHub. It verifies the callback origin, permissions and PKCE challenge, then simulates cancellation and checks that the lap stays local. It never authorizes an account or uploads a recording.
+After a production release, run `GP_URL=https://gitnfs.vercel.app node tools/results.mjs signin` to check the public sign-in configuration. The test uses a simulated first-place finish and intercepts the redirect to GitHub. It verifies the callback origin, permissions and PKCE challenge, then simulates cancellation and checks that the lap stays local. It never authorizes an account or uploads a recording.
 
 ## PostHog analytics
 

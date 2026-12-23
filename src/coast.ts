@@ -143,6 +143,10 @@ function headlands() {
         twilight+=house*(1.-smoothstep(0.,3.7,abs(P.y-7.)))*vec3(.921,.641,.308);
         color=mix(color,twilight,night);
       }
+      float ridge=dot(color,vec3(.24,.66,.1));
+      vec3 peaks=mix(vec3(.139,.081,.34),vec3(.86,.29,.51),smoothstep(.26,.81,ridge));
+      peaks+=step(.61,ridge)*vec3(.11,.09,.04);
+      color=mix(color,peaks,edition*.87);
       gl_FragColor=vec4(color,1.);
     }`,
   })

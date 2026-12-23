@@ -1,3 +1,4 @@
+import { balloons } from './balloons.ts'
 import { district, traceDistrict } from './reflections.ts'
 import * as T from 'three'
 import { X, Z, BLOCK, type Course } from './course.ts'
@@ -61,6 +62,12 @@ vec3 profile(vec3 point){
     point.xz=mix(point.xz,rounded,.41*w);
     point.xz*=1.-.08*w*step(.308,point.y);
   }
+  // New silhouettes stay within the calendar lot, including the shadow mesh.
+  float block=mod(floor(parcelInfo.x/5.),7.);
+  if(block<1.)point.xz*=mix(vec2(1.),vec2(1.-.21*tier,1.-.08*tier),w);
+  else if(block<2.)point.xz*=1.-w*.28*(1.-abs(point.y)*2.);
+  else if(block<3.)point.y-=w*.19*max(0.,point.x+.5)*step(.49,point.y);
+  else if(block<4.)point.xz*=1.-w*.32*(point.y+.5);
   return point;
 }`
 const glass = `
@@ -93,6 +100,11 @@ vec3 facade(float sun){
   float day=dot(solar,N)*.5+.5;
   float corner=1.-max(abs(N.x),abs(N.z));
   vec3 base=mix(low,high,smoothstep(.0,1.17,height));
+  // A tower's address fixes its inks. Neighbouring faces share a palette.
+  float keyInk=hash(vec2(id,13.7));
+  vec3 poster=keyInk<.26?vec3(1.,.265,.206):keyInk<.5?vec3(.07,.83,.85):
+              keyInk<.74?vec3(.53,.36,1.):keyInk<.89?vec3(1.,.62,.125):vec3(1.,.14,.52);
+  poster=mix(poster,vec3(.82,1.,.22),crest);
   vec3 roof=pow(tint,vec3(.4545));
   if(N.y>.7){
     vec2 inf=(.5-abs(loc.xz))*size;
@@ -108,6 +120,7 @@ vec3 facade(float sun){
       vec3 edgeGlow=led*(.12*exp(-lip*.56)+(1.-smoothstep(.21,.53,lip))*.91);
       col=mix(col,col*vec3(.25,.62,.69)+edgeGlow,night);
     }
+    col=mix(col,mix(vec3(.13,.105,.28),poster,.36+.53*lines(lip*.13,.09)),edition*.83);
     return col;
   }
   bool along=abs(N.x)<abs(N.z);
@@ -217,6 +230,53 @@ vec3 facade(float sun){
     vec3 after=glazing+interior*(.71+.21*nearLod)+outline+lobby;
     pane=mix(pane,after,night);
   }
+  if(edition>0.){
+    float u=a/width;
+    float value=dot(pane,vec3(.26,.6,.14));
+    float litPanel=smoothstep(.23,.29,value)+.54*smoothstep(.56,.63,value);
+    vec3 ink=vec3(.065,.047,.175);
+    vec3 lacquer=mix(ink,poster,.09+litPanel*.36+.12*height);
+    lacquer+=vec3(.13,.085,.19)*step(.52,day)*(.36+.64*sun);
+    float slant=height*2.4+u*(keyInk>.5?1.:-1.);
+    lacquer+=vec3(.16,.14,.19)*step(.67,fract(slant))*(1.-night);
+    vec3 wall=mix(pane,lacquer,.49-.19*night);
+    wall=mix(wall,ink,.65*max(dark,strip)*nearLod);
+    // Offset spines, luminous cornices and multi-storey painted emblems.
+    float rib=lines(u*3.+.17,.018)*step(2.5,kind);
+    float crown=max(step(.972,height),lines(height*4.,.015)*step(1.5,kind));
+    wall=mix(wall,poster,max(rib,crown)*.92);
+    wall=mix(wall,ink,lines(height*4.-.044,.019)*.86);
+    if(keyInk<.19){
+      vec2 tile=vec2((u-.5)*width,h-22.-keyInk*42.)/min(width,36.);
+      float rad=length(tile);
+      float slash=tile.y-.53*tile.x;
+      float stamp=(1.-smoothstep(.36,.373,rad))*step(.22,fract(slash*9.));
+      float ring=1.-smoothstep(.005,.013,abs(rad-.421));
+      float bolt=step(abs(slash+.11*sign(tile.x)),.058)*step(abs(tile.x),.47);
+      wall=mix(wall,poster,.89*max(stamp,ring));
+      wall=mix(wall,vec3(1.,.93,.69),bolt);
+    }
+    float districtID=mod(floor(id/5.),7.);
+    vec3 neon=mix(vec3(.11,.98,1.),vec3(1.,.075,.46),step(.45,keyInk));
+    if(districtID<2.){
+      float crossBeam=max(lines(u*2.+h*.036,.023),lines(u*2.-h*.036,.023));
+      wall=mix(wall,ink,crossBeam*.78);
+      wall+=neon*.68*lines(h*.036,.014);
+    }else if(districtID<4.){
+      float spire=lines(u*6.,.049);
+      wall=mix(wall,vec3(.035,.043,.125),spire*.84);
+      wall+=neon*lines(u*6.-.064,.013)*(.24+.71*step(.65,stripes));
+    }else{
+      wall=mix(wall,vec3(.05,.04,.13),.4*lines(floorY*.33,.07));
+      wall+=neon*.83*lines(floorY*.165,.023);
+    }
+    wall+=vec3(1.,.71,.31)*lit*.38*nearLod;
+    wall=mix(wall,ink,.8*end);
+    wall+=poster*lines(u-.035,.006)*nearLod;
+    float echo=impulse.y*(1.-smoothstep(3.,56.,gap))*step(.76,fract(height*7.-impulse.x*.025));
+    wall=mix(wall,mix(vec3(.81,1.,.12),vec3(.06,.98,1.),ignition),echo*.58);
+    pane=mix(pane,wall,edition);
+  }
   return clamp(pane,0.,1.);
 }
 `
@@ -265,6 +325,8 @@ function towers(t: Course) {
         `
         float sun=sat(length(reflectedLight.directDiffuse.rgb)*.95);
         vec3 col=facade(sun);
+        float stone=dot(col,vec3(.24,.66,.10));
+        col=mix(stone*vec3(.91,.96,1.0),col,1.-edition*(.62-.23*smoothstep(.64,.94,stone)));
         outgoingLight=mix(tint,pow(col,vec3(2.2)),smoothstep(.01,.62,morph));
         #include <opaque_fragment>
       `,
@@ -346,6 +408,7 @@ export function city(t: Course) {
   const seals = new MeshBuilder(),
     bright = new MeshBuilder(),
     vents = new MeshBuilder()
+  const crowns = new MeshBuilder()
   const roofs = rooftops()
   for (const tower of t.towers) {
     const { x, z, h, dx, dz, d, kind } = tower
@@ -358,7 +421,56 @@ export function city(t: Course) {
     const roof = new T.Color(palette[d.level])
     seals.material(0x173d35).box({ x, y: h + 0.53, z }, w * 0.77 * inset, 1, b * 0.77 * inset)
     seals.material(roof).box({ x, y: h + 1.19, z }, w * 0.751 * inset, 0.37, b * 0.751 * inset)
+    // Offset sky decks, communications spires and bridge-topped twin cores.
+    const neon = d.id % 2 ? 0xff1177 : 0x34eaff
+    if (d.id % 7 === 0) {
+      for (const side of [-1, 1]) {
+        const at = x + dx * 0.33 * side
+        crowns.material(0x171535).box({ x: at, y: h + 12, z }, dx * 0.42, 24, dz * 0.77)
+        crowns.material(neon).box({ x: at, y: h + 24, z }, dx * 0.43, 0.65, dz * 0.79)
+      }
+      crowns.material(0x34295b).box({ x, y: h + 20, z }, dx * 1.13, 3, dz * 0.35)
+    } else if (d.id % 7 === 1) {
+      for (let j = 0; j < 3; j++) {
+        const rad = 1.6 - j * 0.32
+        crowns.material(0x241937).box({ x, y: h + 3 + j * 5, z }, dx * rad, 4, dz * rad)
+        crowns.material(neon).box({ x, y: h + 5 + j * 5, z }, dx * rad, 0.42, dz * rad)
+      }
+      crowns.material(0x181330).beam({ x, y: h + 15, z }, { x, y: h + 42, z }, 1.7, 6, 0.22)
+      crowns.material(0xff3b62).box({ x, y: h + 42, z }, 1, 1.9, 1)
+    } else if (d.id % 7 === 4) {
+      for (let j = 1; j < 5; j++) {
+        const y = h * j * 0.18
+        crowns.material(0x211635).box({ x, y, z }, w * 0.99, 2.4, b * 0.99)
+        crowns.material(neon).box({ x, y: y + 1.2, z }, w, 0.35, b)
+      }
+    }
     const cap = peak ? 21 : kind === 1 ? 7 : kind === 3 ? 11 : 2.25
+    // Folded roof fins and stair-stepped pinnacles. All feet are inside
+    // the existing setback, batched into a single skyline draw.
+    if (peak || (h > 46 && d.id % 3 !== 0)) {
+      const color = peak ? 0xd6ff39 : [0xff4771, 0x45eaff, 0xffb131, 0xb397ff, 0x66f6e0][kind]
+      const y = h + 1.55 + cap
+      const rise = peak ? 43 : Math.min(h * 0.29, 26)
+      if (kind % 2 === 0 && !peak) {
+        for (let j = -2; j <= 2; j++) {
+          const top = rise * (0.34 + 0.165 * (j + 2))
+          const px = x + j * dx * 0.18
+          crowns.material(0x251943).box({ x: px, y: y + top * 0.5, z }, dx * 0.145, top, dz * 0.46)
+          crowns.material(color).box({ x: px, y: y + top, z }, dx * 0.15, 1, dz * 0.49)
+        }
+      } else {
+        for (const side of [-1, 1]) {
+          const a = { x: x + dx * 0.42 * side, y, z: z - dz * 0.34 }
+          const b = { x: x + dx * 0.42 * side, y: y + rise, z: z + dz * 0.16 }
+          crowns.material(color).beam(a, b, 0.78)
+          crowns.beam(b, { ...a, z: z + dz * 0.34 }, 0.42)
+          crowns
+            .material(0x241b48)
+            .box({ x: a.x, y: y + rise * 0.34, z }, dx * 0.095, rise * 0.68, dz * 0.39)
+        }
+      }
+    }
     roofs.add(tower, cap)
     seals.material(0x32685b).box({ x, y: h + 1 + cap * 0.5, z }, w * 0.48, cap, b * 0.48)
     seals
@@ -418,13 +530,18 @@ export function city(t: Course) {
     plant = roofs.flush()
   const screens = facades(t)
   details.add(liftRoof(bases), liftRoof(fins), liftRoof(signs), streets.group, plant, screens)
+  const skyline = liftRoof(crowns.mesh(new T.MeshBasicMaterial({ vertexColors: true })))
+  details.add(skyline)
   scene.add(boxes, details)
+  const updateBalloons = balloons(t, details)
   function update(f: number, s = 0, high = true, overview = false, rear = false) {
+    updateBalloons(s, uniforms.clock.value, f)
     detailReflections.value = high ? 1 : 0
     grow(f)
     if (f === 1) bound(t.at(s).x, overview, rear)
     streets.update(s, high, overview)
     details.visible = f > 0.48
+    skyline.visible = uniforms.edition.value > 0 && (high || overview)
     plant.visible = overview
     screens.visible = f > 0.76
     streets.group.scale.y = smooth(0.52, 0.94, f)

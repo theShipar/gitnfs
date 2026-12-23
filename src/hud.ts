@@ -1,25 +1,30 @@
 import { circuitName, trackLabel, TODAYS_RECORD } from './labels.ts'
-import { gear } from './sound.ts'
+import { boundaries, gear } from './sound.ts'
 import { GO } from './grid.ts'
 import { wordmark } from './identity.ts'
 import { Vector3 } from 'three'
 import { palette, clamp, smooth, ease, mix, weekDays } from './calendar.ts'
-import { offset, U, type Course } from './course.ts'
+
+import { radar, type Marker } from './radar.ts'
+import { offset, type Course } from './course.ts'
 import {
   time,
   gap,
   HZ,
   brakeMargin,
-  GRID_BACK,
-  REVERSE_SPEED,
+  TANK,
   inReverse,
   BOOST_CHARGE,
   BOOST_DURATION,
+  PERFECT_OPEN,
+  PERFECT_CLOSE,
+  perfectWindow,
   type Car,
 } from './drive.ts'
-import type { MirrorBox } from './mirror.ts'
+import { aperture, type MirrorBox } from './mirror.ts'
 import type { Practice } from './practice.ts'
 import { msAt, type Replay } from './replay.ts'
+import { drawInk } from './ink.ts'
 import type { World } from './world.ts'
 import type { Ghost } from './car.ts'
 export const red = '#f33919',
@@ -303,6 +308,14 @@ export class Hud {
         mark(p)
       }
     }
+    if (world.art !== 'Original' && !world.compact) {
+      g.save()
+      g.translate(-width * 0.6, width * 1.2)
+      g.strokeStyle = '#0dcbd5'
+      g.lineWidth = width * 1.6
+      g.stroke()
+      g.restore()
+    }
     g.strokeStyle = world.sheet
     g.lineWidth = width + 2
     g.stroke()
@@ -313,67 +326,44 @@ export class Hud {
     g.strokeStyle = light
     g.lineWidth = 1.5
     g.beginPath()
+    if (!out && !st.reduced && st.intro < 2.4) {
+      g.save()
+      g.strokeStyle = blue
+      g.shadowColor = blue
+      g.shadowBlur = 13
+      g.lineWidth = width * 0.85
+      g.arc(tx, ty, width * (3 + 4 * smooth(1.35, 2.4, st.intro)), 0, Math.PI * 2)
+      g.stroke()
+      g.restore()
+      g.beginPath()
+    }
     g.arc(tx, ty, width * 1.58, 0, 2 * Math.PI)
     g.fill()
     g.stroke()
     g.restore()
   }
-  mini(st: Status, c: Car, t: Course, x: number, y: number, w: number, h: number, compact = false) {
-    const g = this.ctx,
-      u = w / 53,
-      v = h / 7
-    const day = t.dayAt(c.s)
-    const show = (s: string, x1: number, y1: number, align: CanvasTextAlign = 'left', col = light) =>
-      this.text(s, x1, y1, compact ? 10 : 12, col, align, mono, 500, w * 0.6)
-    const m = compact ? 9 : 13
-    rounded(g, x - m, y - m - 22, w + 2 * m, h + 2 * m + 22, 6, navy)
-    this.mapBox = [x - m, y - m - 22, w + 2 * m, h + 2 * m + 22]
-    show(day.label.toUpperCase(), x, y - 14)
-    show(
-      day.n ? fmt(day.n) + (day.n === 1 ? ' CONTRIBUTION' : ' CONTRIBUTIONS') : 'OPEN WATER',
-      x + w,
-      y - 14,
-      'right',
-      day.n ? acid : blue,
-    )
-    const guide = ['#25505a', '#6eaa68', '#439c5a', '#30894a', '#227754']
-    for (const d of t.cal.days) {
-      g.fillStyle = guide[d.level]
-      g.fillRect(x + u * d.w, y + v * d.r, Math.max(1, u - 0.9), Math.max(1, v - 0.93))
-    }
-    const point = (s: number) => {
-      const p = t.at(s)
-      return [x + u * (U(p.x) + 0.5), y + v * (p.z / 88 + 3.5)]
-    }
+  // Layered dry-brush swipes with a broken edge and registration marks.
+  tag(w: number, h: number, col: string) {
+    const g = this.ctx
+    g.fillStyle = col
     g.beginPath()
-    for (let i = 0; i < t.knots.length; i += 15) {
-      const p = t.knots[i]
-      g.lineTo(x + u * (U(p.x) + 0.5), y + v * (p.z / 88 + 3.5))
+    g.moveTo(-8, h * 0.24)
+    g.lineTo(14, 1)
+    g.lineTo(w + 14, -3)
+    g.lineTo(w - 3, h * 0.45)
+    g.lineTo(w + 5, h * 0.35)
+    g.lineTo(w - 9, h)
+    g.lineTo(-12, h + 3)
+    g.lineTo(4, h * 0.69)
+    g.lineTo(-14, h * 0.8)
+    g.closePath()
+    g.fill()
+    for (let i = 0; i < 16; i++) {
+      const x = i % 2 ? w - 9 : -8,
+        y = (((i * 13) % 17) / 17) * h
+      this.plate(x - (i % 2 ? 0 : i % 7), y, 5 + ((i * 19) % 11), 1 + (i % 3), col)
+      g.fillRect(x + (i % 2 ? 22 : -14) + (i % 6), y, 1 + (i % 3), 1 + (i % 3))
     }
-    g.strokeStyle = light
-    g.lineWidth = 1.55
-    g.stroke()
-    g.beginPath()
-    for (let i = 0; i < t.knots.length; i += 15) {
-      const p = t.knots[i]
-      if (p.s > c.s) break
-      g.lineTo(x + u * (U(p.x) + 0.5), y + v * (p.z / 88 + 3.5))
-    }
-    g.strokeStyle = '#ff5834'
-    g.lineWidth = 2.54
-    g.stroke()
-    const dot = (s: number, col: string, r: number) => {
-      const [a, b] = point(s)
-      g.beginPath()
-      g.arc(a, b, r, 0, Math.PI * 2)
-      g.fillStyle = col
-      g.fill()
-      g.strokeStyle = light
-      g.lineWidth = 1.5
-      g.stroke()
-    }
-    if (st.ghost) dot(st.ghost.s, blue, 3.5)
-    dot(c.s, red, 4.3)
   }
   timing(st: Status) {
     const g = this.ctx,
@@ -381,14 +371,20 @@ export class Hud {
       c = st.car,
       W = this.W,
       H = this.H
-    const small = W < 690,
-      short = H < 530,
+    const short = H < 530,
       portrait = W / H <= 1.1
     const m = clamp(W * 0.028, 14, 50),
       ui = clamp(Math.min(W / 1280, H / 810), 0.75, 1.45)
-    const tsize = clamp(41 * ui, small ? 26 : 34, 58)
-    const xx = m + 11,
-      yy = m + tsize * 0.59
+    const ms = st.practice?.elapsed ?? msAt(c)
+    const field: Marker[] = []
+    field.push(...this.world.pack)
+    if (!field.length && (st.ghost || st.gap !== undefined))
+      field.push({
+        name: st.ghostName || 'GHOST',
+        s: st.ghost?.s ?? -Infinity,
+        color: '#ff397f',
+        delta: -(st.gap ?? 0),
+      })
     const timeLabel =
       st.view === 'watch'
         ? st.ghostName === 'CPU'
@@ -405,56 +401,86 @@ export class Hud {
     grad.addColorStop(1, '#010e1289')
     g.fillStyle = grad
     g.fillRect(0, 0, W, H)
-    rounded(g, m - 4, m - 6, tsize * 3.96 + 20, tsize * 1.5 + 11, 5, 'rgba(5,23,23,.59)')
-    rounded(g, m, m, 4, tsize * 1.5, 1, st.view === 'watch' ? blue : red)
-    g.shadowColor = '#0217177a'
-    g.shadowBlur = 7
-    this.text(time(st.practice?.elapsed ?? msAt(c)), xx, yy, tsize, light, 'left', cond, 400)
-    if (st.practice) rounded(g, m, m + tsize * 1.5 + 1, tsize * 3.96 * st.practice.progress, 3, 1, acid)
-    g.shadowBlur = 0
-    const named = st.ghostName?.startsWith('@')
+    g.save()
+    const hot = '#ff1267',
+      yellow = '#eeff13',
+      black = '#0d091c'
+    const size = Math.min(ui * 1.05, W / 505, H / 470, 1.18)
     const detail = st.capture
       ? fitLabel(trackLabel(t.cal.data).toUpperCase(), 22)
-      : st.recordTime && st.gap !== undefined
+      : st.recordTime
         ? TODAYS_RECORD.toUpperCase() + '  ' + time(st.recordTime)
         : timeLabel
-    this.text(detail, xx, yy + tsize * 0.75, small ? 10 : 12, light, 'left', mono, 500, tsize * 3.96 - 5)
-    if (st.gap !== undefined) {
-      const delta = st.gap,
-        txt = gap(delta),
-        w = named
-          ? Math.min(
-              W * 0.49,
-              Math.max(tsize * 3.96 + 12, st.ghostName!.length * (small ? 6 : 7) + (small ? 77 : 103)),
-            )
-          : small
-            ? 102
-            : 156
-      rounded(g, m, m + tsize * 1.5 + 9, w, small ? 24 : 31, 4, navy)
-      this.text(
-        named
-          ? fitLabel(st.ghostName!, Math.floor((w - (small ? 72 : 98)) / (small ? 6 : 7)))
-          : (st.ghostName || 'GHOST').toUpperCase(),
-        m + 9,
-        m + tsize * 1.5 + (small ? 21 : 24.5),
-        named && small ? 10 : small ? 9 : 11,
-        blue,
-        'left',
-        mono,
-        500,
-        named ? w - (small ? 72 : 98) : w * 0.37,
+    g.translate(W - m - 194 * size, m + 50 + 21 * size)
+    g.scale(size, size)
+    g.rotate(-0.07)
+    g.transform(1, 0, -0.14, 1, 0, 0)
+    this.tag(185, 55, black)
+    this.tag(192, 32, hot)
+    g.save()
+    g.translate(20, 16)
+    g.strokeStyle = black
+    g.lineWidth = 3
+    g.beginPath()
+    g.arc(0, 1, 9, 0, Math.PI * 2)
+    g.moveTo(-4, -11)
+    g.lineTo(4, -11)
+    g.moveTo(0, 2)
+    g.lineTo(4, -4)
+    g.stroke()
+    g.restore()
+    const watch = time(ms)
+    this.text(watch, 105, 18, 29, black, 'center', cond, 400, 143)
+    this.text(watch, 107, 16, 29, light, 'center', cond, 400, 143)
+    this.text(detail, 88, 45, 12, yellow, 'center', mono, 700, 165)
+    this.plate(-5, 55, 181 * clamp(st.practice?.progress ?? c.s / t.length), 3, blue)
+    g.restore()
+    if (field.length) {
+      const player = { name: st.view === 'watch' ? 'REPLAY' : 'YOU', delta: 0, color: yellow, s: c.s }
+      const rows = [player, ...field].sort((a, b) =>
+        this.world.pack.length ? b.s - a.s || a.delta - b.delta : a.delta - b.delta,
       )
-      this.text(
-        txt,
-        m + w - 9,
-        m + tsize * 1.5 + (small ? 21 : 24.5),
-        small ? 12 : 16,
-        delta <= 0 ? acid : '#ffb399',
-        'right',
-        mono,
-        600,
-        w * 0.5,
-      )
+      const rank = rows.indexOf(player) + 1
+      g.save()
+      g.translate(m + 10 * size, m + 10 * size)
+      g.scale(size, size)
+      g.rotate(-0.05)
+      g.transform(1, 0, -0.12, 1, 0, 0)
+      this.tag(140, 54, black)
+      this.text('0' + rank, 38, 31, 51, hot, 'center', cond, 400)
+      this.text('0' + rank, 40, 28, 51, light, 'center', cond, 400)
+      this.text('/ 0' + rows.length, 99, 31, 30, light, 'center', cond, 400)
+      g.save()
+      g.translate(11, -3)
+      g.rotate(-0.09)
+      g.strokeStyle = yellow
+      g.lineWidth = 3
+      g.beginPath()
+      g.moveTo(12, -3)
+      g.lineTo(5, -11)
+      g.lineTo(15, -5)
+      g.lineTo(21, -16)
+      g.lineTo(25, -6)
+      g.lineTo(36, -13)
+      g.lineTo(34, -4)
+      g.closePath()
+      g.fillStyle = black
+      g.fill()
+      g.stroke()
+      g.restore()
+      if (!short)
+        rows.forEach((row, i) => {
+          const start = Math.max(0, Math.min(rank - 2, rows.length - 4))
+          if (i < start || i >= start + 4) return
+          const y = 65 + 22 * (i - start),
+            me = row === player,
+            fg = me ? black : light
+          this.plate(0, y, 183, 19, me ? yellow : '#0d091cdf')
+          this.text(String(i + 1), 13, y + 10, 13, me ? black : row.color, 'center', cond, 400)
+          this.text(fitLabel(row.name.toUpperCase(), 13), 29, y + 10, 13, fg, 'left', cond, 400, 82)
+          this.text(me ? '--' : gap(row.delta), 174, y + 10, 12, fg, 'right', mono, 700, 60)
+        })
+      g.restore()
     }
     const end = st.practice?.exit ?? t.length
     const corner = t.turns.find((a) => a.s > c.s - 18 && a.s < end),
@@ -463,23 +489,59 @@ export class Hud {
     if (st.mirror) {
       const { x, y, w, h } = st.mirror
       g.save()
-      g.clearRect(x, y, w, h)
-      g.strokeStyle = '#081716'
-      g.lineWidth = 6
-      g.shadowBlur = 7
-      g.shadowColor = '#01171888'
+      g.translate(x, y)
+      g.lineJoin = 'round'
       g.beginPath()
-      g.roundRect(x, y, w, h, 6)
+      for (const [u, v] of aperture) g.lineTo(w * u, h * v)
+      g.closePath()
+      g.save()
+      g.clip()
+      g.clearRect(0, 0, w, h)
+      const tint = g.createLinearGradient(0, 0, 0, h)
+      tint.addColorStop(0, '#06061eb0')
+      tint.addColorStop(0.32, '#67caff0a')
+      tint.addColorStop(0.68, '#15143100')
+      tint.addColorStop(1, '#070520ad')
+      g.fillStyle = tint
+      g.fillRect(0, 0, w, h)
+      g.restore()
+      const rim = g.createLinearGradient(0, 0, 0, h)
+      rim.addColorStop(0, '#d2d6ed')
+      rim.addColorStop(0.25, '#46415c')
+      rim.addColorStop(0.87, '#252137')
+      rim.addColorStop(1, '#767592')
+      g.strokeStyle = '#080618'
+      g.lineWidth = 10
       g.stroke()
-      g.shadowBlur = 0
-      g.lineWidth = 1
-      g.strokeStyle = '#f6fff86b'
+      g.strokeStyle = rim
+      g.lineWidth = 5
       g.stroke()
+      g.strokeStyle = '#100e20'
+      g.lineWidth = 2
+      g.stroke()
+      g.lineWidth = 2.5
+      for (const side of [-1, 1]) {
+        g.save()
+        if (side > 0) {
+          g.translate(w, 0)
+          g.scale(-1, 1)
+        }
+        g.beginPath()
+        g.moveTo(0.016 * w, 0.47 * h)
+        g.lineTo(0.037 * w, 0.77 * h)
+        g.lineTo(0.061 * w, 0.91 * h)
+        g.lineTo(0.1 * w, 0.96 * h)
+        g.lineTo(0.18 * w, 0.96 * h)
+        g.strokeStyle = '#33eeff'
+        g.stroke()
+        g.restore()
+      }
+      g.fillStyle = '#ff226b'
+      g.fillRect(0.478 * w, h - 1, 0.044 * w, 2)
       g.restore()
     } else if (left > 5) {
       const finish = (left < 240 || !!st.practice) && !corner
       const d = corner ? corner.s - c.s : left
-      const straight = d > 330 && !finish
       // Give the driver a little less than half a second to respond.
       // The arrow stays put, even as the sign switches to a target speed.
       const braking =
@@ -492,197 +554,344 @@ export class Hud {
         brakeMargin(c, corner, 0.46) > 0
       const watchTight = st.view === 'watch' && W < 390
       const scale = portrait ? (watchTight ? 0.73 : 0.78) : ui
-      const sx = portrait ? Math.max(174 + 22 * scale, W * 0.592) : W * 0.5,
-        sy = m + ui * 19
-      this.turnBox = [sx - 68 * scale, sy - 19 * scale, 136 * scale, 49 * scale]
+      const anchor = new Vector3()
+        .copy(offset(t.at(c.s + clamp(d, 32, 95)), 0, 3.4))
+        .project(this.world.camera)
+      const sx = W * (0.5 + 0.31 * Math.tanh(anchor.x)),
+        sy = H * clamp(0.5 - anchor.y * 0.5 - 0.072, 0.27, 0.44)
+      const visible = braking || finish ? 1 : smooth(320, 145, d) * smooth(-18, 0, d)
+      if (visible > 0.1) this.turnBox = [sx - 28 * scale, sy - 24 * scale, 56 * scale, 72 * scale]
       g.save()
       g.translate(sx, sy)
       g.scale(scale, scale)
-      rounded(g, -68, -19, 136, 49, 5, braking ? '#c43213' : navy)
-      const dir = corner?.k && corner.k < 0 ? -1 : 1
-      const col = braking
-        ? light
-        : finish || straight
-          ? acid
-          : Math.abs(corner?.k ?? 0) > 0.008
-            ? '#ff9d64'
-            : acid
-      g.save()
-      g.translate(-43, 6)
-      g.scale(dir, 1)
-      g.lineWidth = 3.5
-      g.lineJoin = 'round'
-      g.lineCap = 'round'
-      g.strokeStyle = col
-      if (!finish) {
+      g.globalAlpha *= visible
+      const mint = braking ? '#ff684d' : '#67ffdd',
+        ink = '#08212c'
+      g.shadowColor = '#0d102d88'
+      g.shadowBlur = 6
+      g.beginPath()
+      g.arc(0, 0, 21, 0, 2 * Math.PI)
+      g.fillStyle = mint
+      g.fill()
+      g.shadowBlur = 0
+      g.strokeStyle = ink
+      g.lineWidth = 1.5
+      g.stroke()
+      g.beginPath()
+      g.arc(0, 0, 24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(1 - d / 250))
+      g.strokeStyle = mint
+      g.lineWidth = 2
+      g.stroke()
+      if (finish) this.text('FIN', 0, 0, 14, ink, 'center', cond, 400)
+      else {
+        g.save()
+        g.scale((corner?.k ?? 0) < 0 ? -1 : 1, 1)
+        g.strokeStyle = ink
+        g.lineWidth = 3.8
         g.beginPath()
-        if (straight || !corner) {
-          g.moveTo(0, 11)
-          g.lineTo(0, -10)
-          g.moveTo(-8, -3)
-          g.lineTo(0, -11)
-          g.lineTo(8, -3)
-        } else {
-          g.moveTo(-8, 11)
-          g.lineTo(-8, -1)
-          g.quadraticCurveTo(-8, -8, 0, -8)
-          g.lineTo(11, -8)
-          g.moveTo(4, -15)
-          g.lineTo(11, -8)
-          g.lineTo(4, -1)
-        }
+        g.moveTo(-7, 12)
+        g.quadraticCurveTo(-8, -1, 5, -8)
         g.stroke()
-      } else {
-        g.fillStyle = col
-        for (let j = 0; j < 4; j++)
-          for (let i = 0; i < 4; i++) if ((i + j) % 2 === 0) g.fillRect(i * 6 - 12, j * 6 - 12, 6, 6)
+        g.beginPath()
+        g.moveTo(11, -13)
+        g.lineTo(7, -1)
+        g.lineTo(-2, -10)
+        g.closePath()
+        g.fillStyle = ink
+        g.fill()
+        g.restore()
       }
+      this.plate(-26, 26, 52, 18, mint)
+      this.text(d > 5 ? Math.round(d / 5) * 5 + ' m' : 'NOW', 0, 35, 14, ink, 'center', cond, 400, 46)
       g.restore()
-      this.text(
-        braking
+      if (corner && c.v > 19 && corner.start - c.s < Math.max(85, c.v * 2.2) && !st.capture) {
+        const eta = Math.max(0, (Math.max(corner.start, corner.s - c.v * 0.66) - c.s) / c.v - 0.12)
+        const ready = c.charge >= BOOST_CHARGE
+        const go = eta < 0.17 && d > 0
+        const col = braking ? '#ff8159' : ready || go ? acid : blue
+        const msg = braking
           ? 'BRAKE'
-          : finish
-            ? st.practice
-              ? 'SPLIT'
-              : 'FINISH'
-            : straight
-              ? 'STRAIGHT'
-              : corner
-                ? 'TURN ' + String(corner.id).padStart(2, '0')
-                : 'FINISH',
-        -19,
-        -5,
-        11,
-        light,
-      )
-      this.text(
-        braking && corner
-          ? Math.round((corner.speed * 3.6) / 5) * 5 + ' KM/H'
-          : d > 999
-            ? (d / 1000).toFixed(1) + ' KM'
-            : d > 15
-              ? Math.round(d / 5) * 5 + ' M'
-              : 'NOW',
-        -20,
-        14,
-        16,
-        col,
-        'left',
-        mono,
-        600,
-      )
-      g.restore()
+          : ready
+            ? 'RELEASE'
+            : c.charge
+              ? 'HOLD'
+              : go
+                ? 'DRIFT'
+                : d < 0
+                  ? 'EXIT'
+                  : 'DRIFT IN'
+        g.save()
+        g.translate(W - m - 44 * scale, H * 0.32)
+        g.scale(scale, scale)
+        this.plate(-42, -18, 84, 41, '#0f0a24e8')
+        this.text(msg, 0, -7, 12, col, 'center', mono, 700)
+        this.text(
+          braking
+            ? Math.round(corner.speed * 3.6) + ' km/h'
+            : ready || go
+              ? 'NOW'
+              : c.charge
+                ? Math.round((c.charge / BOOST_CHARGE) * 100) + '%'
+                : d < 0
+                  ? '→'
+                  : eta.toFixed(1) + 's',
+          0,
+          10,
+          17,
+          light,
+          'center',
+          cond,
+          400,
+          70,
+        )
+        this.plate(-43, 23, 84 * clamp(1 - eta / 2), 3, col)
+        g.restore()
+      }
     }
     const watching = st.view === 'watch' && !st.capture
-    const touch = st.touch && !st.capture && !watching
-    const compactWatch = watching && (W <= 780 || short)
-    if (portrait) {
-      const w = Math.min(W - 48, 272)
-      const clear = m + tsize * 1.5 + (st.gap !== undefined ? (small ? 70 : 78) : 43)
-      const toolbar = st.view === 'watch' && W <= 400 ? 134 : 0
-      this.mini(
-        st,
-        c,
-        t,
-        (W - w) * 0.5,
-        Math.max(clear, toolbar, Math.min(152, H * 0.191)),
-        w,
-        w / 8.2,
-        true,
-      )
-    } else if ((touch && short) || compactWatch) {
-      const width = Math.min(227, W * 0.292)
-      this.mini(
-        st,
-        c,
-        t,
-        m + 6,
-        m + tsize * 1.5 + (st.gap !== undefined ? 78 : 51),
-        width,
-        width / 8.2,
-        true,
-      )
-    } else {
-      const width = Math.min(W * (short ? 0.32 : 0.241), 330)
-      this.mini(st, c, t, m + 13, H - m - width / 7.92 - 12 - (touch ? 108 : 0), width, width / 7.92, short)
-    }
-    const x2 = portrait && !watching ? W / 2 : W - m,
-      y2 =
-        H -
-        m -
-        (touch ? (portrait ? 14 : short ? 105 : 123) : watching && (portrait || compactWatch) ? 60 : 5)
-    const reversing = inReverse(c)
-    const kmh = Math.round(Math.abs(c.v) * 3.6)
-    const gnum = reversing ? 'R' : gear(c.v)
-    const center = portrait && !watching
-    const scale =
-      watching && portrait
-        ? 0.48
-        : compactWatch
-          ? 0.62
-          : portrait
-            ? touch
-              ? clamp(W / 790, 0.39, 0.72)
-              : 0.8
-            : touch && short
-              ? 0.63
-              : ui
+    const touch = st.touch && !watching && !st.capture
+    const base = H - (touch ? (short ? 90 : 121) : watching && W < 1000 ? 75 : 0) - Math.min(m, 26)
+    const radius = Math.min(116, H * 0.137, W * 0.151, base * 0.22)
+    const right = W - m - radius
+    this.mapBox = [right - radius - 4, base - radius * 2 - 4, 2 * radius + 8, 2 * radius + 8]
     g.save()
-    g.translate(x2, y2)
-    g.scale(scale, scale)
-    if (center) g.translate(85, 0)
-    const ready = c.charge >= BOOST_CHARGE
-    const charging = c.charge > 0 && !ready
-    const lime = ready || (c.boost > 0 && !charging)
-    const accent = c.hit > 0 ? '#ff6543' : reversing || lime ? acid : light
-    g.save()
-    g.transform(1, 0, -0.115, 1, 0, 0)
-    this.text(String(kmh).padStart(3, '0'), -54, -48, 71, light, 'right', cond, 400)
+    g.translate(right, base - radius)
+    radar(g, t, c, field, radius)
     g.restore()
-    this.text('KM/H', -1, -31, 15, light, 'right')
-    rounded(g, -35, -82, 35, 38, 3, accent)
-    this.text(String(gnum), -17, -60, 26, ink, 'center', cond, 400)
-    const fill = reversing
-      ? clamp(-c.v / REVERSE_SPEED)
-      : c.charge
-        ? clamp(c.charge / BOOST_CHARGE)
-        : c.boost
-          ? clamp(c.boost / BOOST_DURATION)
-          : clamp(c.v / 81)
-    const bars = charging ? Math.min(19, fill * 20) : fill * 20
-    for (let i = 0; i < 20; i++) {
-      g.fillStyle = i < bars ? (lime ? acid : charging || i < 16 ? light : red) : '#f4ffe740'
-      g.fillRect(-174 + 8.71 * i, -9, 6.5, 5.5)
+    const dial = Math.min(1.38, Math.max(0.63, W / 815), H / 645)
+    g.save()
+    g.translate(m + 94 * dial, base - 88 * dial)
+    g.scale(dial, dial)
+    this.cluster(st)
+    g.restore()
+    if (!st.practice?.countdown && !st.mirror && c.ticks >= 85) this.landmark(st, c, t, portrait)
+    g.restore()
+  }
+  cluster(st: Status) {
+    const g = this.ctx,
+      c = st.car
+    const charged = c.charge >= BOOST_CHARGE,
+      rev = inReverse(c)
+    const color = c.hit ? '#ff623e' : c.nitroActive ? '#44eeff' : charged || c.boost ? acid : '#ff3864'
+    const dark = '#0d0b20',
+      a = 2.44,
+      sweep = 4.52
+    const speed = Math.abs(c.v) * 3.6
+    const n = gear(c.v),
+      low = boundaries[n - 1],
+      base = n === 1 ? 0 : 0.48
+    const rpm = rev ? clamp(speed / 42) : clamp(base + ((1 - base) * (speed - low)) / (boundaries[n] - low))
+    const arc = (radius: number, from: number, to: number, width: number, col: string) => {
+      g.beginPath()
+      g.arc(0, 0, radius, from, to)
+      g.strokeStyle = col
+      g.lineWidth = width
+      g.stroke()
     }
-    const room = Math.ceil(c.s - GRID_BACK)
-    const compactDrift = touch && scale < 0.75 && (charging || lime)
-    let hint = ''
-    if (c.hit) hint = 'RAIL CONTACT'
-    else if (room <= 0) hint = 'END OF GRID'
-    else if (reversing) hint = room <= 15 ? 'GRID END  ' + room + ' M' : 'REVERSE'
-    else if (ready) hint = compactDrift ? 'RELEASE' : 'RELEASE FOR BOOST'
-    else if (charging) hint = 'DRIFT'
-    else if (c.boost) hint = compactDrift ? 'BOOST' : 'EXIT BOOST'
-    if (hint) {
-      const height = compactDrift ? 37 : 27
-      rounded(g, -174, -96 - height, 172, height, 4, c.hit ? red : charging ? light : acid)
+    g.beginPath()
+    g.arc(0, 0, 82, 0, Math.PI * 2)
+    g.fillStyle = '#0b0a20ef'
+    g.fill()
+    arc(83, a, a + sweep, 3, '#fcf4db')
+    arc(98, a + 0.48, a + 1.64, 3, '#f6ff03')
+    arc(99, a + 2.45, a + 3.33, 2, '#56f9ff')
+    for (let j = 0; j < 30; j++) {
+      const ang = a + 0.4 + j * 0.127
+      const rad = 99 + ((j * 7) % 14)
+      g.fillStyle = j % 3 ? '#fc1678' : '#51f5ff'
+      g.fillRect(Math.cos(ang) * rad, Math.sin(ang) * rad, 1 + (j % 3), 1 + (j % 3))
+    }
+    g.save()
+    g.translate(-65, 52)
+    g.rotate(-0.12)
+    this.tag(198, 32, '#ff166a')
+    g.restore()
+    g.save()
+    g.shadowBlur = 9
+    g.shadowColor = color
+    arc(88, a, a + sweep * rpm, 4, color)
+    g.restore()
+    for (let i = 0; i < 16; i++)
+      arc(
+        94,
+        a + sweep * 0.75 + i * 0.07,
+        a + sweep * 0.75 + i * 0.07 + 0.045,
+        4 + i * 0.27,
+        rpm > 0.75 + i / 64 ? color : '#4a3557',
+      )
+    this.text('RPM ×1000', 0, -34, 8, light, 'center', mono, 600)
+    for (let i = 0; i < 48; i++) {
+      const angle = a + (sweep * i) / 48
+      const active = i < rpm * 48
+      arc(
+        74,
+        angle,
+        angle + 0.068,
+        i % 6 === 0 ? 15 : 10,
+        active ? (i >= 38 ? color : i > 26 ? '#ff257d' : '#ff72ad') : '#552044',
+      )
+      if (i % 6 === 0)
+        this.text(String(i / 6), Math.cos(angle) * 58, Math.sin(angle) * 58, 10, light, 'center', mono, 600)
+    }
+    const needle = a + rpm * sweep
+    g.save()
+    g.rotate(needle)
+    g.beginPath()
+    g.moveTo(43, -4)
+    g.lineTo(91, 0)
+    g.lineTo(43, 4)
+    g.fillStyle = color
+    g.fill()
+    g.restore()
+    g.save()
+    g.transform(1, 0, -0.12, 1, 0, 0)
+    this.text(String(Math.round(speed)).padStart(3, '0'), -4, 4, 49, '#ff166a', 'center', cond, 400, 94)
+    this.text(String(Math.round(speed)).padStart(3, '0'), -2, 2, 49, light, 'center', cond, 400, 94)
+    g.restore()
+    this.text('KM/H', 0, 34, 11, blue, 'center', mono, 600)
+    this.plate(56, -19, 44, 39, color)
+    this.text(rev ? 'R' : String(gear(c.v)), 78, 2, 29, dark, 'center', cond, 400)
+    const filling = clamp(c.charge / BOOST_CHARGE),
+      active = c.nitroActive
+    const timing = perfectWindow(c),
+      gold = '#ffda26'
+    const tint = c.perfect ? gold : filling ? acid : blue
+    const seconds = (c.ticks - c.firedAt) / HZ
+    const remaining = c.perfect
+      ? clamp(c.boost / BOOST_DURATION / (1 - (c.perfectAt - c.firedAt) / HZ / c.burnSeconds))
+      : clamp(c.boost / BOOST_DURATION)
+    const pulse = st.reduced
+      ? 0
+      : Math.max(filling * 0.45, active ? smooth(0.52, 0, seconds) : 0, smooth(55, 0, c.ticks - c.refundAt))
+    g.save()
+    g.translate(-30, 52 - pulse * 4)
+    g.rotate(-0.048)
+    g.transform(1, 0, -0.21, 1, 0, 0)
+    this.tag(178, 39, dark)
+    this.plate(-14, 37, 184, 2, tint)
+    this.plate(153, 33, 43, 3, '#ff1367')
+    this.text(c.perfect ? 'PERFECT NITRO' : 'NITRO', 4, 9, 15, timing ? gold : light, 'left', cond, 400)
+    this.text(
+      active
+        ? (remaining * (c.burnSeconds - (c.perfect ? (c.perfectAt - c.firedAt) / HZ : 0))).toFixed(1) + 's'
+        : '× ' + c.stock,
+      164,
+      9,
+      14,
+      tint,
+      'right',
+      cond,
+      400,
+    )
+    // One segmented rail. A successful second tap stretches the remaining shot over its full width.
+    const level = active ? remaining : clamp((c.stock + c.reserve) / TANK)
+    g.shadowColor = tint
+    for (let i = 0; i < 15; i++) {
+      const x = i * 10.6 + Math.floor(i / 5) * 4
+      this.plate(x, 20, 10, 13, '#403456')
+      const k = clamp(level * 15 - i)
+      if (k) {
+        g.shadowBlur = 3 + 6 * pulse
+        this.plate(x, 20, k * 10, 13, !active && i < (c.stock + c.reserve) * 5 ? blue : tint)
+        g.shadowBlur = 0
+        this.plate(x, 21, k * 10, 2, '#ffffff90')
+      }
+    }
+    if (active && !c.rehit && seconds <= PERFECT_CLOSE) {
+      this.plate(
+        166 * (1 - PERFECT_CLOSE / c.burnSeconds),
+        18,
+        (166 * (PERFECT_CLOSE - PERFECT_OPEN)) / c.burnSeconds,
+        17,
+        gold,
+      )
+      this.plate(165 * remaining, 16, 3, 20, light)
+    }
+    g.restore()
+    g.save()
+    g.translate(-62, 66)
+    g.rotate(0.29)
+    g.scale(1 + 0.1 * pulse, 1 + 0.1 * pulse)
+    const phase = st.reduced ? 0 : (c.ticks / HZ) * (active ? 5 : 1.7)
+    const chrome = g.createLinearGradient(-12, 0, 12, 0)
+    for (const [x, col] of [
+      [0, dark],
+      [0.17, tint],
+      [0.31, light],
+      [0.48, tint],
+      [0.85, '#332c64'],
+      [1, light],
+    ] as const)
+      chrome.addColorStop(x, col)
+    g.fillStyle = chrome
+    g.fillRect(-5, -25, 10, 8)
+    g.fillRect(-9, -27, 18, 4)
+    g.fillStyle = '#ff1658'
+    g.fillRect(-6, -29, 12, 3)
+    g.fillStyle = chrome
+    g.fillRect(5, -24, 7, 3)
+    g.beginPath()
+    g.roundRect(-12, -20, 24, 42, 8)
+    g.lineWidth = 2
+    g.strokeStyle = dark
+    g.stroke()
+    g.fill()
+    g.clip()
+    g.fillStyle = dark
+    g.fillRect(-12, -12, 24, 26)
+    for (let i = 0; i < 3; i++) {
+      const angle = phase + (i * Math.PI * 2) / 3
+      if (Math.cos(angle) <= 0) continue
+      g.save()
+      g.translate(12 * Math.sin(angle), 0)
+      g.scale(Math.cos(angle), 1)
+      this.text('ϟ', 0, -2, 17, tint, 'center', sans, 900)
+      this.text('N₂O', 0, 9, 6, light, 'center', mono, 800)
+      g.restore()
+    }
+    for (const y of [-16, 15]) {
+      g.fillStyle = dark
+      g.fillRect(-12, y, 24, 3)
+      g.fillStyle = tint
+      for (let i = 0; i < 6; i++) this.plate(i * 5 - 14 + ((phase * 2) % 5), y, 3, 2, tint)
+    }
+    g.fillStyle = '#ffffff66'
+    g.fillRect(-9, -15, 1.5, 31)
+    g.restore()
+    const refund = (c.ticks - c.refundAt) / HZ
+    if (refund < 1.65 || timing || rev) {
+      g.save()
+      g.translate(-64, -122)
+      if (refund < 1.65) {
+        g.globalAlpha *= smooth(1.65, 1.35, refund)
+        g.rotate(-0.07)
+        this.tag(164, 29, '#ff1768')
+      }
+      this.tag(157, 24, rev ? color : gold)
       this.text(
-        hint,
-        -88,
-        -96 - height / 2,
-        compactDrift ? 23 : 13,
-        c.hit ? light : ink,
+        refund < 1.65 ? 'PERFECT   +35%' : timing ? 'TAP AGAIN' : 'REVERSE',
+        76,
+        13,
+        17,
+        dark,
         'center',
-        mono,
-        650,
+        cond,
+        400,
       )
+      g.restore()
     }
-    g.restore()
-    // A very early streak or peak can sit right under the launch cue.
-    // The car only travels a few metres before the cue has faded.
-    if (!short && !st.practice?.countdown && (!portrait || (c.ticks >= 85 && c.dist > 0)))
-      this.landmark(st, c, t, portrait)
-    g.restore()
+  }
+  plate(x: number, y: number, w: number, h: number, col: string) {
+    const g = this.ctx,
+      cut = Math.min(w * 0.28, h * 0.24)
+    g.fillStyle = col
+    g.beginPath()
+    g.moveTo(x + cut, y)
+    g.lineTo(x + w, y)
+    g.lineTo(x + w - cut, y + h)
+    g.lineTo(x, y + h)
+    g.closePath()
+    g.fill()
   }
   landmark(st: Status, c: Car, t: Course, portrait: boolean) {
     const g = this.ctx,
@@ -721,31 +930,100 @@ export class Hud {
     const feature = events
       .filter((e) => c.s > e.s - 69 && c.s < e.s + 125)
       .sort((a, b) => Math.abs(c.s - a.s) - Math.abs(c.s - b.s))[0]
-    if (!feature) return
-    const delta = c.s - feature.s,
-      k = smooth(-69, -46, delta) * smooth(125, 96, delta)
-    const [x, y, w, h] = this.mapBox
-    const compact = portrait || w < 260
-    const height = compact ? 46 : 54,
-      sub = compact ? 10 : 11
-    const y0 = portrait ? y + h + 4 : y - height - 5
-    const top = y0 + (st.reduced ? 0 : (1 - k) * (portrait ? -7 : 7))
+    // The top lane belongs to the next corner. Below it, only show the
+    // highest priority story beat, even when several dates overlap.
+    const earned = (c.ticks - c.earnedAt) / HZ
+    const fired = (c.ticks - c.firedAt) / HZ
+    const reward = earned < 1.12 && !c.hit
+    const perfect = c.perfect && c.ticks - c.perfectAt < HZ * 0.8
+    const burning = perfect || (fired < 0.8 && c.nitroActive)
+    const current = t.dayAt(c.s)
+    const day =
+      cal.days
+        .slice(Math.max(0, current.id - 8), current.id + 1)
+        .find(
+          (d) =>
+            d.level === 4 &&
+            d.id !== cal.peak &&
+            d.n > 0 &&
+            c.s >= t.dayS(d.id) &&
+            c.s - t.dayS(d.id) < 78 &&
+            cal.days.slice(Math.max(0, d.id - 6), d.id).every((prev) => prev.level !== 4),
+        ) ?? current
+    const marker = t.dayS(day.id)
+    const high =
+      day.level === 4 &&
+      day.n > 0 &&
+      day.id !== cal.peak &&
+      c.s >= marker &&
+      c.s - marker < 78 &&
+      cal.days.slice(Math.max(0, day.id - 6), day.id).every((prev) => prev.level !== 4)
+    const delta = feature ? c.s - feature.s : c.s - marker
+    if (!reward && !burning && !feature && !high) return
+    const title = reward
+      ? c.bankReward
+        ? 'DRIFT BANKED'
+        : 'PERFECT EXIT'
+      : burning
+        ? perfect
+          ? 'PERFECT NITRO'
+          : 'NITRO'
+        : (feature?.name ?? '+' + fmt(day.n) + ' CONTRIBUTIONS')
+    const subtitle = reward
+      ? c.stock === TANK && c.stockBefore === TANK
+        ? 'TANK FULL'
+        : 'NITRO +1'
+      : burning
+        ? 'FULL THROTTLE'
+        : (feature?.info ?? day.label.toUpperCase())
+    const color = reward ? acid : burning ? blue : (feature?.color ?? '#ffb073')
+    const age = reward ? earned : perfect ? (c.ticks - c.perfectAt) / HZ : fired
+    const k =
+      reward || burning
+        ? smooth(0, 0.085, age) * smooth(reward ? 1.12 : 0.8, reward ? 0.93 : 0.61, age)
+        : feature
+          ? smooth(-69, -46, delta) * smooth(125, 96, delta)
+          : smooth(0, 9, delta) * smooth(78, 61, delta)
+    const scale = Math.min(this.W / 495, this.H / 555, 1.18)
     g.save()
+    g.translate(this.W * 0.5, Math.min(this.H * 0.18, (portrait ? 100 : 62) + 32 * scale))
+    g.scale(scale, scale)
     g.globalAlpha *= k
-    rounded(g, x, top, w, height, 5, navy)
-    rounded(g, x + 8, top + 7, 3, height - 14, 1, feature.color)
-    this.text(
-      feature.name,
-      x + 20,
-      top + height * 0.34,
-      compact ? 17 : 21,
-      feature.color,
-      'left',
-      cond,
-      400,
-      w - 30,
-    )
-    this.text(feature.info, x + 20, top + height * 0.755, sub, light, 'left', mono, 500, w - 30)
+    if (!st.reduced) {
+      g.rotate(-0.043)
+      g.scale(1 + 0.17 * (1 - k), 1)
+    }
+    // Split the number and headline into separate ink impressions.
+    const match = /^([+0-9,.]+)[ -](.+)$/.exec(title)
+    const punch = st.reduced ? 0 : 1 - k
+    g.transform(1, 0, -0.14, 1, 0, 0)
+    const span = match ? 157 : 112
+    for (let i = 0; i < 12; i++) {
+      const y = i * 4 - 32
+      const x = span - 12 + ((i * 17) % 36)
+      g.fillStyle = i === 10 ? '#ff2159' : '#100c23'
+      g.beginPath()
+      g.moveTo(-x, y)
+      g.lineTo(x + 18, y - 3)
+      g.lineTo(span - 16, y + 6)
+      g.lineTo(-span + 9, y + 7)
+      g.fill()
+    }
+    for (let i = 0; i < 3; i++) this.plate(span + 8 + i * 10, -27, 7, 30 - i * 6, i === 2 ? light : color)
+    if (match) {
+      g.save()
+      g.translate(-85 - 34 * punch, -11)
+      g.scale(1 + punch * 0.4, 1 + punch * 0.4)
+      this.text(match[1], -3, 3, 62, '#ff285e', 'center', cond, 400, 122)
+      this.text(match[1], 0, 0, 62, color, 'center', cond, 400, 122)
+      g.restore()
+      this.text(match[2], 64 + 18 * punch, -10, 32, light, 'center', cond, 400, 167)
+    } else {
+      this.text(title, -3, -4, 38, '#ff285e', 'center', cond, 400, 204)
+      this.text(title, 0, -7, 38, color, 'center', cond, 400, 204)
+    }
+    this.plate(-122, 17, 244, 19, color)
+    this.text(subtitle, 0, 27, 11, '#100c23', 'center', mono, 700, 226)
     g.restore()
   }
   private bindings(st: Status) {
@@ -755,15 +1033,17 @@ export class Hud {
           [['RT'], 'Throttle'],
           [['LT'], 'Brake'],
           [['A'], 'Drift'],
+          [['RB'], 'Nitro'],
         ]
       : [
           [st.autogas ? [] : ['W'], st.autogas ? 'Auto gas' : 'Throttle'],
           [['A', 'D'], 'Steer'],
           [['S'], 'Brake'],
           [['Shift'], 'Drift'],
+          [['Space'], 'Nitro'],
         ]
     const small = W < 560
-    const key = (s: string) => (s === 'Shift' ? 53 : s.length === 1 ? 29 : 34)
+    const key = (s: string) => (s.length >= 5 ? 53 : s.length === 1 ? 29 : 34)
     const size = small ? 14 : 15
     const pad = small ? 11 : 18
     const space = small ? 13 : 26
@@ -807,6 +1087,8 @@ export class Hud {
     const race = st.view === 'race' || st.view === 'watch'
     const intro = st.intro,
       out = st.outro
+    if (race && !c.respawnAt && c.ticks - c.scoredAt > 48 && !st.reduced && world.art !== 'Original')
+      drawInk(g, world, st, W, H)
     const cover = race && !out && intro < 0.46 ? st.origin : undefined
     // Fade the grid and labels onto the page. A translucent wash over
     // the whole frame also tints the empty space during compositing.
@@ -820,8 +1102,8 @@ export class Hud {
       sm = W < 650
     const sz = Math.min(sm ? W * 0.124 : W * 0.075, H * 0.116)
     if (st.view === 'podium') {
-      this.line(st)
-      if (world.compact) this.hoverDay(st)
+      g.restore()
+      return
     }
     if (!world.compact && (!race || intro < 1.73 || out > 2.88)) {
       g.save()
@@ -830,7 +1112,8 @@ export class Hud {
       if (race) {
         const yes = out > 0 && !st.loop
         if (yes) this.text(time(c.finish), W / 2, top, sz, ink, 'center', cond, 400, W * 0.82)
-        else if (!cover) wordmark(g, W * 0.5, top, sz * 1.14, ink, red, true)
+        else if (!cover)
+          raceLogo(g, W * 0.5, top, Math.min(W * 0.78, sz * 4.91), st.reduced ? 1 : intro, ink, red)
         const km = meter(t.length).toUpperCase()
         const year = t.cal.data.origin === 'import' ? '365 DAYS' : '365 DAYS ON GITHUB'
         if (st.recordTime && st.badge && !yes) {
@@ -855,27 +1138,27 @@ export class Hud {
       }
       g.restore()
     }
-    if (race) this.line(st)
+    if (race && !c.respawnAt && c.ticks - c.scoredAt > 148) this.line(st)
     // Reuse the same letterforms and match the first frame to the
     // measured SVG. This runs inside the normal calendar reveal.
     if (cover) {
       const k = 1 - Math.pow(1 - clamp(intro / 0.46), 3)
       g.globalAlpha = 1
-      wordmark(
+      raceLogo(
         g,
         mix(cover.x + cover.width / 2, W * 0.5, k),
         mix(cover.y + cover.height / 2, top, k),
-        mix(cover.width / 3.06, sz * 1.14, k),
+        mix(cover.width, Math.min(W * 0.78, sz * 4.91), k),
+        st.reduced ? 1 : intro,
         ink,
         red,
-        true,
       )
     }
-    if (race && intro >= GO && out < 0.45) {
+    if (race && intro >= GO && out < 0.45 && !(out && c.finish)) {
       g.globalAlpha = smooth(0.45, 0.15, out)
-      this.timing(st)
+      if (!c.respawnAt && c.ticks - c.scoredAt > 62) this.timing(st)
       const portrait = W / H <= 1.1
-      const mapBottom = this.mapBox[1] + this.mapBox[3]
+      const mapBottom = 94
       if (st.practice?.countdown) {
         const p = st.practice,
           secs = p.countdown / HZ
@@ -903,7 +1186,9 @@ export class Hud {
         g.shadowColor = '#0d2c23'
         const size = portrait ? Math.min(65, H * 0.077) : Math.min(88, H * 0.1)
         const y = portrait ? Math.max(H * 0.341, mapBottom + size * 0.73 + 7) : H * 0.28
-        this.text('GO', W / 2, y, size, acid, 'center', cond, 400)
+        this.plate(W / 2 - size * 0.88, y - size * 0.59, size * 1.76, size * 1.2, '#fc285e')
+        this.plate(W / 2 - size * 0.8, y - size * 0.67, size * 1.66, size * 1.2, '#100d25')
+        this.text('GO!', W / 2, y, size, acid, 'center', cond, 400)
       }
       if (
         !st.practice?.countdown &&
@@ -935,6 +1220,117 @@ export class Hud {
         this.text(line, x, y, short ? 11 : 13, light, 'center', mono, 500, w - 22)
       }
     }
+    if (
+      race &&
+      intro >= GO &&
+      !out &&
+      (c.respawnAt || c.ticks - c.scoredAt < 148 || c.immuneUntil > c.ticks)
+    ) {
+      g.save()
+      const down = !!c.respawnAt,
+        back = c.immuneUntil > c.ticks
+      const age = (c.ticks - (down ? c.wreckAt : back ? c.immuneUntil - HZ : c.scoredAt)) / HZ
+      if (!st.reduced && !back && age < 0.69) {
+        const fade = smooth(0.69, 0.12, age)
+        g.fillStyle = down ? '#ff4321' : '#fff8bf'
+        g.globalAlpha = 0.46 * smooth(0.095, 0, age)
+        g.fillRect(0, 0, W, H)
+        g.translate(W * 0.5, H * 0.55)
+        for (let i = 0; i < 42; i++) {
+          g.rotate(2.4)
+          const r = Math.min(W, H) * (0.13 + age * (0.63 + (i % 7) * 0.15))
+          g.globalAlpha = fade * 0.86
+          g.fillStyle = ['#fff5d3', '#ff932d', '#ff4321'][i % 3]
+          g.beginPath()
+          g.moveTo(r, 0)
+          g.lineTo(r + 12 + (i % 9) * 7, -3)
+          g.lineTo(r + 8, 2 + (i % 4))
+          g.fill()
+        }
+        g.restore()
+        g.save()
+      }
+      const zoom = Math.min(W / 455, H / 610, 1.05) * (st.reduced ? 1 : 1 + 0.2 * smooth(0.21, 0, age))
+      g.globalAlpha = 1
+      g.translate(W / 2, H * (down ? 0.17 : 0.18))
+      g.rotate(-0.058)
+      g.scale(zoom, zoom)
+      g.translate(-135, -30)
+      this.tag(277, 60, '#10091e')
+      this.tag(270, 52, down ? '#ff1961' : back ? blue : acid)
+      this.text(
+        down ? 'WRECKED' : back ? 'BACK IN' : 'KNOCKDOWN',
+        134,
+        27,
+        42,
+        '#11081a',
+        'center',
+        cond,
+        400,
+        246,
+      )
+      g.translate(37, 53)
+      this.tag(192, 26, '#10091e')
+      this.text(
+        down
+          ? 'RESPAWN   ' + ((c.respawnAt - c.ticks) / HZ).toFixed(1) + 's'
+          : back
+            ? 'PROTECTED'
+            : '× ' + c.knockdowns,
+        94,
+        14,
+        16,
+        light,
+        'center',
+        mono,
+        700,
+      )
+      if (down) this.plate(0, 27, 188 * clamp(age / 5), 3, blue)
+      g.restore()
+    }
+    if (race && c.finish && out > 0.44 && out < 1.92 && !st.reduced) {
+      g.save()
+      const position = 1 + world.pack.filter((r) => r.car.finish && r.car.finish < c.finish).length
+      const k = out - 0.44
+      g.globalAlpha = smooth(0, 0.12, k) * smooth(1.92, 1.57, out)
+      const scale = Math.min(W / 610, H / 720, 1.28)
+      for (const sign of [-1, 1]) {
+        g.save()
+        g.translate(sign < 0 ? 0 : W, sign < 0 ? 0 : H)
+        g.scale(sign * -smooth(0, 0.27, k) * smooth(1.92, 1.46, out), -sign)
+        for (let i = 0; i < 26; i++) {
+          g.fillStyle = ['#11081e', '#ff1563', '#fdff28', '#fef5ef'][i % 4]
+          g.beginPath()
+          g.moveTo(0, i * H * 0.037)
+          g.lineTo(W * (0.04 + (0.22 * ((i * 13) % 17)) / 17), i * H * 0.032 - H * 0.08)
+          g.lineTo(0, i * H * 0.037 + 8 + (i % 7))
+          g.fill()
+        }
+        g.restore()
+      }
+      g.translate(W / 2, H * 0.18)
+      g.rotate(-0.09)
+      const z = scale * (1 + 0.36 * Math.exp(-9 * k) * Math.cos(17 * k))
+      g.scale(z, z)
+      g.translate(-196, -57)
+      this.tag(408, 115, '#ff1267')
+      this.tag(395, 108, '#0c0617')
+      this.text('FINISH', 193, 56, 99, blue, 'center', cond, 400)
+      this.text('FINISH', 199, 51, 99, light, 'center', cond, 400)
+      g.translate(64, 108)
+      this.tag(275, 36, acid)
+      this.text(
+        (world.pack.length ? 'P' + position + ' / 8    ' : '') + time(c.finish),
+        137,
+        19,
+        23,
+        '#12091c',
+        'center',
+        mono,
+        900,
+      )
+      g.restore()
+    }
     if (st.capture && race && intro > 1.65 && intro < GO) {
       const w = W < 800 ? 155 : 192
       rounded(g, 24, 24, w, 31, 4, navy)
@@ -952,4 +1348,54 @@ export class Hud {
     }
     g.restore()
   }
+}
+
+let badges: HTMLImageElement[] | undefined
+function raceLogo(
+  g: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  t: number,
+  ink: string,
+  red: string,
+) {
+  badges ??= ['/crossover.png', '/nfs-unbound.png'].map((src) => {
+    const img = new Image()
+    img.src = src
+    return img
+  })
+  const punch = Math.sin(Math.PI * smooth(0.24, 0.75, t))
+  g.save()
+  g.translate(x, y)
+  g.scale(w * (1 + 0.055 * punch), w * (1 + 0.055 * punch))
+  if (punch > 0) wordmark(g, -0.5 - 0.008 * punch, 0.006 * punch, 0.71 / 3.06, '#ff145c')
+  wordmark(g, -0.5, 0, 0.71 / 3.06, ink, red)
+  if (badges[0].naturalWidth) g.drawImage(badges[0], 0.2285, 0.00415, 0.0655, 0.043)
+  if (badges[1].naturalWidth) g.drawImage(badges[1], 0.3075, -0.01085, 0.1925, 0.0705)
+  if (t < 0.92) {
+    g.globalAlpha *= smooth(0.04, 0.22, t) * smooth(0.92, 0.64, t)
+    const tip = -0.55 + 1.15 * smooth(0.08, 0.72, t)
+    g.fillStyle = '#00db12'
+    g.beginPath()
+    g.moveTo(-0.53, 0.104)
+    g.lineTo(tip, 0.068)
+    g.lineTo(tip - 0.095, 0.091)
+    g.lineTo(tip - 0.032, 0.088)
+    g.lineTo(-0.33, 0.111)
+    g.fill()
+    for (let i = 1; i <= 36; i++) {
+      g.fillStyle = i % 3 ? '#00db12' : red
+      g.beginPath()
+      g.arc(
+        tip + 0.063 * Math.cos(i * 13),
+        0.074 + 0.065 * Math.sin(i * 7),
+        0.001 + (i % 5) * 0.001,
+        0,
+        Math.PI * 2,
+      )
+      g.fill()
+    }
+  }
+  g.restore()
 }

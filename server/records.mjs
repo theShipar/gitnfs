@@ -69,7 +69,7 @@ function validateShape(body) {
   )
     invalid(400, 'Invalid recording.')
   // Never persist arbitrary client fields or claimed player identities.
-  return { ms: run.ms, keys: run.keys, handling: HANDLING }
+  return { ms: run.ms, keys: run.keys, ...(run.field === true ? { field: true } : {}), handling: HANDLING }
 }
 
 // Take one server timestamp for the entire attempt, including OAuth,

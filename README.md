@@ -1,10 +1,28 @@
-# git.gp
+# GitGP × NFS Unbound
 
-**Race your commits.** Each active day becomes a tower. Empty days become water. Take a month off and you might come back to a suspension bridge.
+[**Play GitNFS**](https://gitnfs.vercel.app) · [Original GitGP](https://github.com/handotdev/git-gp) · [Hosting guide](docs/hosting.md)
 
-[Play git.gp](https://git-gp.vercel.app) · [Watch the 18-second race](https://git-gp.vercel.app/?reel=1) · [Race the ghost](https://git-gp.vercel.app/?example=1)
+Your GitHub contribution calendar becomes a street circuit. Enter a username or choose **Race demo track** to try the game without a GitHub account.
 
-![git.gp — Your commits build the track.](public/og.jpg)
+Redesigned and rebuilt by [TheShipar](https://shipar.vercel.app) from the original game by [handotdev](https://github.com/handotdev). This independent fan project is unaffiliated with EA or Criterion Games.
+
+## Before and after
+
+Both builds ran the demo circuit in Chrome at 1366 × 768. The driving captures show the same point on the race clock, 5.167 seconds after launch. Click any screenshot for the full image.
+
+| Original [3d59932](https://github.com/handotdev/git-gp/commit/3d59932) | GitNFS |
+| --- | --- |
+| ![Original centered start form](docs/comparison/before-home.jpg) | ![Mode selector and live chase camera](docs/comparison/after-home.jpg) |
+| ![Original solo drive and horizontal calendar](docs/comparison/before-race.jpg) | ![Eight-car race, nitro gauge and city minimap](docs/comparison/after-race.jpg) |
+| ![Original personal best and calendar](docs/comparison/before-finish.jpg) | ![Finish camera, placement and replay controls](docs/comparison/after-finish.jpg) |
+
+## Choose a race
+
+- **Solo** lets you learn a circuit and chase your best time.
+- **Street race** puts seven AI rivals on the grid. Draft, drift and use nitro to overtake. A nitro knockout takes a car out for five seconds.
+- **Online** lets you invite a friend. Live rooms depend on a WebSocket connection. Use a challenge link if the room is unavailable.
+
+The desktop menu runs a demo driver with a mouse-controlled camera. Small screens use a prerecorded preview. The minimap projects road edges, city parcels and drivers through a shared perspective camera. Colored dots mark rivals and the yellow arrow shows your heading.
 
 ## Start the game
 
@@ -26,12 +44,13 @@ Choose **Race demo track** for a 5.31 km sprint with 23 turns. A 40-day streak l
 | --- | --- |
 | Accelerate, brake, steer | W S A D or arrows |
 | Reverse | Release the throttle and hold ↓ or S through a stop |
-| Drift | Hold either Shift key as you steer into a bend. Release on lime for a boost |
+| Drift | Hold Shift or M while steering |
+| Nitro | Space, then tap again in the timing window for perfect nitro |
 | Restart once racing | R |
-| Pause, year map, photo mode | Esc or P, M, F |
+| Pause, year map, photo mode | Esc or P, G, F |
 | Change camera, hold for rear view, switch light | V, B, N |
 
-Hold the throttle during the five red lights. The wait varies each race. Restarting returns you to the grid for a fresh countdown. All five reds switch off at once as the clock starts. Both drivers in a live room get the same signal.
+Hold the throttle during the five red lights. The wait varies each race. Restarting returns you to the grid for a fresh countdown. The lights turn green as the clock starts. Both drivers in a live room get the same signal.
 
 The mirror opens automatically in reverse. To look behind while racing, hold B, the left bumper on a gamepad, or the turn sign on the screen. On the starting grid you can back up 36 m to the hatched apron. To return to a checkpoint, choose **Pause → Race tools → Recover car**.
 
@@ -39,11 +58,11 @@ When a recorded lap is available, its ghost appears by default. Toggle **Show gh
 
 Look for 100 m and 50 m boards before the tighter turns. When the turn sign goes red, brake toward the speed shown. The car loses grip if you enter too fast. A graze scrubs speed while a hard angled impact rotates the car. Countersteer to leave the wall. Time trials set a bronze, silver and gold time for each calendar. On the demo aim for 1:30.000, 1:21.500 and 1:16.000.
 
-You can start a drift just before a bend. The white meter fills as you steer through the corner and turns lime when the boost is ready. Release Drift while it's lime, up to 0.3 seconds after the slide ends. Each continuous bend earns one boost. Keep the throttle down to carry it onto the straight. Hitting a wall cancels both the charge and an active boost.
+Drifts refill nitro. A full tank lasts ten seconds. A well-timed second tap earns a 35% refill when perfect nitro finishes. Missing the timing window keeps normal nitro active. Braking or drifting stops the boost. A clean drift through a corner can also trigger an exit launch.
 
-On touchscreens the car accelerates automatically. Slide one thumb between the arrows while the other moves from Brake to Drift. On a standard gamepad steer with the left stick, use RT and LT for throttle and brake, and A to drift. Sound starts muted. Settings include reduced motion, auto-throttle and graphics quality.
+On touchscreens the car accelerates automatically. Slide one thumb between the arrows while the other moves from Brake to Drift. On a standard gamepad steer with the left stick, use RT and LT for throttle and brake, and A to drift. Settings include reduced motion, auto-throttle and graphics quality.
 
-Tap a day on the finish calendar to watch that section. **Race data** compares monthly splits. Pick a point on the plot to watch or practice 420 m against your previous line. Practice leaves the result intact. Choose **Share** to download a PNG or share the poster through a compatible app. **Post on X** opens the composer directly with your caption and track link. Paste the copied poster into your post. If clipboard access is blocked, attach the downloaded PNG. **Make clip** cuts a personal 18-second film, with a share link and local video export on compatible browsers.
+**Race data** compares monthly splits. Pick a point on the plot to watch or practice 420 m against your previous line. Practice leaves the result intact. Choose **Share** to download a PNG or share the poster through a compatible app. **Post on X** opens the composer directly with your caption and track link. Paste the copied poster into your post. If clipboard access is blocked, attach the downloaded PNG. **Make clip** cuts a personal 18-second film, with a share link and local video export on compatible browsers.
 
 ## Race a friend
 
@@ -71,4 +90,4 @@ npm test
 npm run build
 ```
 
-The game works with only public GitHub profile data by default. For the supported GraphQL source, use a dedicated public-only token on the server. [Setup and hosting](docs/hosting.md) covers credentials, JSON imports and live-room limits. See [test report](TESTS.md), [vehicle and capture tools](docs/films.md), [progress log](PROGRESS.md) and [third-party notices](public/credits.txt).
+The game works with only public GitHub profile data by default. For the supported GraphQL source, use a dedicated public-only token on the server. [Setup and hosting](docs/hosting.md) covers credentials, JSON imports and live-room limits. See [original test report](TESTS.md), [vehicle and capture tools](docs/films.md), [progress log](PROGRESS.md) and [third-party notices](public/credits.txt).

@@ -1,3 +1,4 @@
+import { grid, type Pack } from './pack.ts'
 import { circuitName, fileStem, TODAYS_RECORD } from './labels.ts'
 import { steeringStep } from './steering.ts'
 import { gridPhase, GO } from './grid.ts'
@@ -19,7 +20,17 @@ import { mountShare, shareSheet } from './share.ts'
 import { Room } from './live.ts'
 import { demo, handleOK, importYear, year, sameYear, clamp, smooth, type Year } from './calendar.ts'
 import { course, check } from './course.ts'
-import { DT, MAX_TICKS, inReverse, time, pilot, start, type Input } from './drive.ts'
+import {
+  strikeRate,
+  BOOST_DURATION,
+  DT,
+  MAX_TICKS,
+  inReverse,
+  time,
+  pilot,
+  start,
+  type Input,
+} from './drive.ts'
 import {
   Recorder,
   Replay,
@@ -71,10 +82,12 @@ function unavailable(reason: string) {
   )
   overlay.querySelector('button')!.onclick = () => location.reload()
 }
+const drivingViews = ['Chase', 'Cockpit', 'Onboard'] as const
 export function startGame(landing: () => void, physical: Set<string>) {
   const pad = new Pad()
   const mirror = createMirror()
   // Queue deliberate recoveries for one tick without aliasing a keyboard code.
+  let nitroTap = false
   const recovery = Symbol('recover')
   const inputs = new Set<string | typeof recovery>(),
     touches = new Map<number, string>()
@@ -93,6 +106,9 @@ export function startGame(landing: () => void, physical: Set<string>) {
       localStorage.setItem(k, s)
     } catch {}
   }
+  let lastView: (typeof drivingViews)[number] = 'Chase',
+    fromView = lastView as (typeof drivingViews)[number],
+    cutAt = -100
   const initial = new URLSearchParams(location.search)
   const night = initial.has('night')
     ? initial.get('night') === '1'
@@ -100,19 +116,22 @@ export function startGame(landing: () => void, physical: Set<string>) {
   const pref = {
     night,
     ghost: saved('gp.ghost') !== '0',
-    music: saved('gp.music') !== '0',
-    sound: saved('gp.sound') === '1',
+    music: saved('gp.music') === '1',
+    sound: saved('gp.sound') !== '0',
     motion:
       saved('gp.motion') === null
         ? matchMedia('(prefers-reduced-motion: reduce)').matches
         : saved('gp.motion') === '1',
     gas: saved('gp.gas') === '1',
+    art: saved('gp.art') || 'Maximum',
     quality: saved('gp.quality') || 'Auto',
   }
   const touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0
   let room: Room | undefined,
     roomCode = '',
     liveLeg = 0
+  let soloMode = false
+  let racers: Pack = []
   let example = 0,
     cup = event([demo()]),
     leg = 0,
@@ -135,7 +154,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
     return { track_type, race_mode: slot === 'b' ? 'challenge' : 'solo' }
   }
   let review: Review | undefined,
-    onboard = false,
+    cameraIndex = 0,
     returnLeg = 0
   let releaseChart: (() => void) | undefined,
     chartStation = 0,
@@ -169,9 +188,9 @@ export function startGame(landing: () => void, physical: Set<string>) {
   let graphics: Promise<void> | undefined
   let readyToPrime = false,
     primed = false
-  function assets() {
-    if (graphics) return graphics
-    graphics = prepareGraphics()
+  function assets(previewOnly = false) {
+    graphics ??= prepareGraphics()
+    if (previewOnly) return graphics
     graphics.catch(() =>
       unavailable(
         world
@@ -183,6 +202,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
   }
   async function prepareGraphics() {
     world = new World(screen)
+    world.art = pref.art
     hud = new Hud($('hud') as HTMLCanvasElement, world)
     world.night = pref.night
     resize()
@@ -287,6 +307,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
     hide()
     if (view === 'home') ui.querySelector<HTMLButtonElement>('.toggle')?.focus({ preventScroll: true })
     paused = false
+    nitroTap = false
     inputs.clear()
     if (racing()) restoreKeys()
     clock = performance.now()
@@ -327,8 +348,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
     if (state === 'finish')
       message('Too much replay data to restore on refresh. Save a replay before leaving.')
   }
-  // The landing page is entirely DOM. Wake the game loop only when
-  // there is a game screen to paint, including after a return home.
+  // The attract camera has its own throttled loop.
   let animating = false
   function display(markup: string) {
     clearTimeout(rollover)
@@ -353,6 +373,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
     manual = false
     outro = 0
     intro = -1
+    nitroTap = false
     inputs.clear()
     touches.clear()
     slot = 'a'
@@ -399,6 +420,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
   let steering = 0
   function remap() {
     steering = 0
+    nitroTap = false
     inputs.clear()
     touches.clear()
     const buttons = ui.querySelectorAll('.held')
@@ -447,11 +469,11 @@ export function startGame(landing: () => void, physical: Set<string>) {
     }
     origin =
       view === 'home' && !pref.motion && !manual && !fromGrid
-        ? ui.querySelector('.signature')?.getClientRects()[0]
+        ? ui.querySelector('.game-logo')?.getClientRects()[0]
         : undefined
     view = watch ? 'watch' : 'race'
     paused = false
-    gridDuration = room?.gridDuration ?? 9.3 + Math.random() * 1.8
+    gridDuration = room?.gridDuration ?? 9.65 + Math.random() * 0.7
     gridTime = instant ? gridDuration : fromGrid || pref.motion ? 5.5 : 0
     intro = gridPhase(gridTime, gridDuration)
     outro = 0
@@ -462,6 +484,10 @@ export function startGame(landing: () => void, physical: Set<string>) {
     dirty = true
     if (!watch) isBest = false
     driver = new Recorder(track)
+    driver.field = racers =
+      !soloMode && !watch && !room && cup.tracks.length === 1 && !cup[slot === 'a' ? 'b' : 'a'][leg]
+        ? grid()
+        : []
     const ranked = !watch && !room ? series() : undefined
     const ghost = ranked ? ranked.best : cup[slot === 'a' ? 'b' : 'a'][leg] || (!watch ? best() : undefined)
     rankedGhost = ranked && ghost ? ranked.leader : undefined
@@ -474,7 +500,13 @@ export function startGame(landing: () => void, physical: Set<string>) {
       : !watch && !room && cup.tracks.length === 1 && !cup.b.length && slot === 'a'
         ? pace(track, ghost?.ms).target
         : undefined
-    target = !room && ghost && ghost !== watch ? new Replay(track, ghost) : undefined
+    target =
+      !(soloMode && !watch && !room && cup.tracks.length === 1 && !cup.b.length) &&
+      !room &&
+      ghost &&
+      ghost !== watch
+        ? new Replay(track, ghost)
+        : undefined
     historyRun = watch ? new Replay(track, watch) : undefined
     display(raceTools(touch, !!watch, !!room))
     review = historyRun
@@ -529,7 +561,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
     setTrack(cup.tracks[leg])
     historyRun = new Replay(track, cup[slot][leg])
     driver.car = historyRun.result
-    display(results(cup, leg, slot, isBest, !!series()))
+    display(results(cup, leg, slot, isBest, !!series(), historyRun.place, driver.car))
     mountNavigation(ui.firstElementChild as HTMLElement, () => {
       hover = -1
       dirty = true
@@ -722,7 +754,8 @@ export function startGame(landing: () => void, physical: Set<string>) {
   function pressed(key: string) {
     if (pad.connected)
       return key === 'A' ? pad.controls.drift : key === 'RT' ? pad.controls.gas : pad.controls.brake
-    if (key === 'Shift') return has('ShiftLeft') || has('ShiftRight')
+    if (key === 'Space') return has('Space')
+    if (key === 'Shift') return has('KeyM') || has('ShiftLeft') || has('ShiftRight')
     return (
       has('Key' + key) ||
       has(key === 'W' ? 'ArrowUp' : key === 'A' ? 'ArrowLeft' : key === 'D' ? 'ArrowRight' : 'ArrowDown')
@@ -734,12 +767,23 @@ export function startGame(landing: () => void, physical: Set<string>) {
     return { gas, brake }
   }
   function controls() {
+    // A complete press or release between animation frames must still
+    // produce a rising edge in the recorded 120 Hz input stream.
+    const nitro = nitroTap ? !driver.car.nitroHeld : has('Space') || pad.controls.nitro
+    const launchLock =
+      !driver.car.nitroActive &&
+      driver.car.boost >= BOOST_DURATION - 0.12 &&
+      pedals().gas &&
+      !pedals().brake &&
+      !(has('KeyM') || has('ShiftLeft') || has('ShiftRight') || pad.controls.drift)
+    if (nitro && !launchLock) nitroTap = false
     const demand = +(has('ArrowRight') || has('KeyD')) - +(has('KeyA') || has('ArrowLeft'))
     return {
       turn:
         demand || steering ? (steering = steeringStep(steering, demand, driver.car.v)) : pad.controls.turn,
       ...pedals(),
-      drift: has('ShiftLeft') || has('ShiftRight') || pad.controls.drift,
+      nitro,
+      drift: has('KeyM') || has('ShiftLeft') || has('ShiftRight') || pad.controls.drift,
       reset: inputs.delete(recovery),
     }
   }
@@ -762,7 +806,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
       return
     }
     if (sample.camera) {
-      onboard = !onboard
+      cameraIndex = (cameraIndex + 1) % drivingViews.length
       dirty = true
     }
     if (sample.controls.reset) inputs.add(recovery)
@@ -800,6 +844,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
     if (driver.car.ticks === 0)
       capture('race_started', { ...raceDetails(), restart, ghost_visible: !!target && pref.ghost })
     driver.step(input())
+
     if (driver.car.finish) finish()
     else if (driver.car.ticks >= MAX_TICKS) {
       if (room) offline('Time limit reached.')
@@ -836,8 +881,14 @@ export function startGame(landing: () => void, physical: Set<string>) {
       ui.firstElementChild?.classList.toggle('lights', intro >= 5)
     }
     const live = room?.opponent(car, track)
-    const ghost = room && !target ? live?.ghost : visibleGhost(review ? watchTime : msAt(car))
-    const mode = review?.mode ?? (onboard ? 'Onboard' : 'Chase')
+    world.pack = view === 'race' && !practice && !room && !capture ? racers : []
+    const ghost = world.pack.length
+      ? undefined
+      : room && !target
+        ? live?.ghost
+        : visibleGhost(review ? watchTime : msAt(car))
+    const mode = review?.mode ?? drivingViews[cameraIndex]
+    world.chasing = mode === 'Chase'
     world.rearView =
       view === 'race' &&
       intro === GO &&
@@ -845,9 +896,32 @@ export function startGame(landing: () => void, physical: Set<string>) {
       !practice?.countdown &&
       !capture &&
       (inReverse(car) || has('KeyB') || pad.mirror)
-    if (racing() && intro === GO && !outro && mode !== 'Chase') {
+    const liveDrive = view === 'race' && intro === GO && !outro && !pref.motion && !capture
+    if (!liveDrive) cutAt = -100
+    if (lastView !== drivingViews[cameraIndex]) {
+      fromView = lastView
+      lastView = drivingViews[cameraIndex]
+      if (liveDrive) cutAt = car.ticks
+    }
+    const blend = liveDrive && car.ticks >= cutAt ? smooth(0, 55, car.ticks - cutAt) : 1
+    if (racing() && !car.respawnAt && intro === GO && !outro && (mode !== 'Chase' || blend < 1)) {
       world.stage(car, intro, 0, pref.motion, ghost, historyRun?.trace ?? driver.trace)
+      const cam = world.camera
+      // Evaluate both rigs on this tick. A cached world-space pose would
+      // lag more than thirty metres behind the car during a fast cut.
+      const chasePose = blend < 1 ? cam.clone() : undefined
       const shutter = viewfinder(world, car, mode, pref.motion)
+      if (chasePose) {
+        const destination = cam.clone()
+        cam.copy(chasePose)
+        viewfinder(world, car, fromView, false)
+        cam.position.lerp(destination.position, blend)
+        cam.position.y += Math.sin(blend * Math.PI) * 1.45
+        cam.quaternion.slerp(destination.quaternion, blend)
+        cam.fov += (destination.fov - cam.fov) * blend
+        cam.near += (destination.near - cam.near) * blend
+        cam.updateProjectionMatrix()
+      }
       world.expose(
         car,
         ghost,
@@ -966,7 +1040,19 @@ export function startGame(landing: () => void, physical: Set<string>) {
           acc = Math.max(0, -remain)
         } else if (room && !driver.car.finish) {
           acc = clamp((performance.now() - room.launch) / 1000 - driver.car.ticks * DT, 0, 2)
-        } else acc += Math.min(0.25, ms / 1000)
+        } else {
+          const age = (driver.car.ticks - driver.car.scoredAt) / 120
+          const slowHit =
+            !room &&
+            !pref.motion &&
+            !outro &&
+            view === 'race' &&
+            !driver.car.respawnAt &&
+            age >= 0 &&
+            age < 0.34
+          const rate = slowHit ? strikeRate(age) : 1
+          acc += Math.min(0.25, ms / 1000) * rate
+        }
         while (acc >= DT && racing() && !paused) {
           acc -= DT
           step(controls)
@@ -976,6 +1062,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
       }
       if (dirty) render()
       soundFrame({
+        field: world.pack,
         c: driver.car,
         t: track,
         intro,
@@ -988,7 +1075,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
         music: pref.music,
       })
     }
-    if (manual && (atlas || review) && dirty) render()
+    if (manual && (atlas || review || view === 'podium') && dirty) render()
     if (view === 'home') animating = false
     else requestAnimationFrame(animate)
   }
@@ -1167,10 +1254,15 @@ export function startGame(landing: () => void, physical: Set<string>) {
       gas.disabled = true
       gas.closest('label')!.title = 'Touch controls always accelerate automatically.'
     }
-    for (const k of ['motion', 'gas', 'quality', 'sound', 'music', 'night'] as const) {
+    for (const k of ['motion', 'gas', 'art', 'quality', 'sound', 'music', 'night'] as const) {
       const field = $(k) as HTMLInputElement
       field.onchange = () => {
-        if (k === 'quality') {
+        if (k === 'art') {
+          pref.art = field.value
+          if (world) world.art = field.value
+          save('gp.art', field.value)
+          dirty = true
+        } else if (k === 'quality') {
           pref.quality = field.value
           save('gp.quality', field.value)
           resize()
@@ -1463,7 +1555,10 @@ export function startGame(landing: () => void, physical: Set<string>) {
         popup(guide(touch), 'guide')
         break
       case 'raceMenu':
-        popup(raceMenu(view === 'watch', !!practice, onboard), 'tools')
+        popup(
+          raceMenu(view === 'watch', !!practice, drivingViews[(cameraIndex + 1) % drivingViews.length]),
+          'tools',
+        )
         break
       case 'options':
         options()
@@ -1529,7 +1624,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
         play()
         break
       case 'view':
-        onboard = !onboard
+        cameraIndex = (cameraIndex + 1) % drivingViews.length
         await action('resume')
         break
       case 'decisive':
@@ -1617,7 +1712,14 @@ export function startGame(landing: () => void, physical: Set<string>) {
     // An overlay control can replace its own DOM on pointer release.
     // The same click must not activate the map or a date underneath it.
     if (el.closest('.transport,.timing,.studio,.map-layout')) return
-    if (view !== 'home' && hud && !dialog && !racing() && !el.closest('input,form,button,a')) {
+    if (
+      view !== 'home' &&
+      view !== 'podium' &&
+      hud &&
+      !dialog &&
+      !racing() &&
+      !el.closest('input,form,button,a')
+    ) {
       const index = hud.hit(e.clientX, e.clientY)
       if (index >= 0 && index < 365) {
         const run = cup[slot][leg] || cup[slot === 'a' ? 'b' : 'a'][leg]
@@ -1674,6 +1776,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
     }
     if (
       view !== 'home' &&
+      view !== 'podium' &&
       hud &&
       !racing() &&
       !dialog &&
@@ -1692,6 +1795,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
     const node = (e.target as HTMLElement).closest<HTMLElement>('[data-key]')
     if (node) {
       node.setPointerCapture(e.pointerId)
+      if (node.dataset.key === 'Space') nitroTap = true
       touches.set(e.pointerId, node.dataset.key!)
       markPads()
       e.preventDefault()
@@ -1748,7 +1852,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
       return
     }
     if (atlas) atlas.key(e.code)
-    if (e.code === 'KeyM' && racing() && (!dialog || dialog === 'map' || dialog === 'pause') && !e.repeat) {
+    if (e.code === 'KeyG' && racing() && (!dialog || dialog === 'map' || dialog === 'pause') && !e.repeat) {
       map()
       return
     }
@@ -1770,11 +1874,14 @@ export function startGame(landing: () => void, physical: Set<string>) {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault()
     if (e.code === 'KeyP') pauseRace()
     else if (e.code === 'KeyV' && !review) {
-      onboard = !onboard
+      cameraIndex = (cameraIndex + 1) % drivingViews.length
       dirty = true
     } else if (e.code === 'KeyR' && !room && intro === GO) action('rematch').catch(safe)
     else if (e.code === 'Enter' && outro && !room) outro = 3.4
-    else if (physical.has(e.code)) inputs.add(e.code)
+    else if (physical.has(e.code)) {
+      if (e.code === 'Space') nitroTap = true
+      inputs.add(e.code)
+    }
   })
   addEventListener('keyup', (e) => inputs.delete(e.code))
   addEventListener('blur', () => {
@@ -1951,6 +2058,11 @@ export function startGame(landing: () => void, physical: Set<string>) {
           manual = false
           clock = performance.now()
         },
+        driveFrames(commands: Input[]) {
+          manual = true
+          for (const command of commands) step(() => command)
+          render()
+        },
         advance(n: number, style: number | null = 0) {
           manual = true
           for (let i = 0; i < n && racing() && !paused && !review?.stopped; i++)
@@ -1983,9 +2095,85 @@ export function startGame(landing: () => void, physical: Set<string>) {
     if (view !== 'home' || dialog || ui.inert) return
     if (pref.sound) startAudio()
     if (command !== 'example' && command !== 'profile') return action(command)
+    const mode = ui.querySelector<HTMLInputElement>('input[name=opponents]:checked')?.value
+    if (mode === 'online') {
+      const first = name ? await lookup(name) : cup.tracks[0]
+      if (current()) await createRoom([first, demo(1)])
+      return
+    }
+    soloMode = mode === 'solo'
     const [entry] = await Promise.all([name ? championship(name, lookup) : undefined, assets()])
     if (!current() || dialog || view !== 'home' || ui.inert) return
     await solo(entry?.cup.tracks[0] ?? cup.tracks[0], entry)
   }
-  return { boot, fromHome }
+  async function preview(scene: HTMLElement) {
+    if (pref.motion || !scene.isConnected || view !== 'home') return
+    await assets(true)
+    const canvas = document.createElement('canvas'),
+      ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const paint = ctx
+    const video = scene.querySelector('video')!
+    let run = new Recorder(track)
+    run.field = grid()
+    let last = 0,
+      x = 0,
+      y = 0,
+      carry = 460
+    function draw(now: number) {
+      if (!scene.isConnected || view !== 'home' || studio) return
+      requestAnimationFrame(draw)
+      if (document.hidden || manual || dialog || pref.motion || innerWidth <= 900 || now - last < 30) {
+        if (document.hidden) last = now
+        return
+      }
+      const dt = Math.min(0.08, (now - last) / 1000)
+      last = now
+      carry += dt / DT
+      while (carry >= 1) {
+        run.step(pilot(run.car, run.track))
+        carry--
+        if (run.car.finish || run.car.ticks >= MAX_TICKS) {
+          run = new Recorder(track)
+          run.field = grid()
+          carry += 460
+        }
+      }
+      const ease = 1 - Math.exp(-dt * 5)
+      x += ((parseFloat(scene.style.getPropertyValue('--pan')) || 0) / 2 - x) * ease
+      y += ((parseFloat(scene.style.getPropertyValue('--tilt')) || 0) / 1.5 - y) * ease
+      const w = scene.clientWidth,
+        h = scene.clientHeight
+      if (!w || !h) return
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w
+        canvas.height = h
+      }
+      const cam = world.camera,
+        aspect = cam.aspect
+      cam.aspect = w / h
+      world.pack = run.field
+      world.chasing = true
+      world.rearView = false
+      world.stage(run.car, 8, 0, false, undefined, run.trace)
+      const orbit = x * 0.34 + 0.085 * Math.sin(run.car.ticks / 310)
+      cam.translateX(7 * Math.sin(orbit))
+      cam.translateZ(7 * (Math.cos(orbit) - 1))
+      cam.rotateY(orbit)
+      cam.translateY(y * 1.12)
+      cam.rotateX(-y * 0.125)
+      cam.fov -= 4
+      cam.updateProjectionMatrix()
+      world.expose(run.car, undefined, 0.5)
+      cam.aspect = aspect
+      cam.updateProjectionMatrix()
+      paint.drawImage(screen, 0, 0, w, h)
+      if (!canvas.isConnected) {
+        scene.append(canvas)
+        video.pause()
+      }
+    }
+    requestAnimationFrame(draw)
+  }
+  return { boot, fromHome, preview }
 }

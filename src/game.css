@@ -1113,3 +1113,20 @@ body:has(.map-layout) #toast {
     right: 6px;
   }
 }
+
+/* Race controls */
+.race-buttons button,.pads button {
+  border-radius: 0;
+  clip-path: polygon(12% 0,100% 0,100% 78%,88% 100%,0 100%,0 22%);
+  background-color:#100e26df;
+  border-bottom: 3px solid #fc366a;
+  font: 400 16px Anton,sans-serif;
+  text-transform: uppercase;
+}
+.pads .nitro-pad {
+  width:min(15vw,78px);
+  color:#14102a;
+  background:#49f0ff;
+  border-color:white;
+  font:italic 800 18px sans-serif;
+}

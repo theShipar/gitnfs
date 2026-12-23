@@ -1,3 +1,5 @@
+import { wreckTravel } from './drive.ts'
+import { effects } from './effects.ts'
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -245,6 +247,53 @@ export function createCars() {
       if(fade*alpha<.005)discard;
       c+=.09*sin(gl_FragCoord.y*1.6);gl_FragColor=vec4(c,clamp(alpha*fade*(.72+line*.73),0.,1.));}`,
   })
+  const traffic = new T.Group(),
+    wakes = new T.Group()
+  const racers = Array.from({ length: 7 }, () => {
+    const root = new T.Group(),
+      rig = new T.Group()
+    root.add(rig, contact())
+
+    traffic.add(root)
+    const paint = new T.MeshStandardMaterial({
+      vertexColors: true,
+      metalness: 0.31,
+      roughness: 0.35,
+      side: T.DoubleSide,
+    })
+    const fx = effects(rig, true)
+    wakes.add(fx.group)
+    return { root, rig, paint, fx }
+  })
+  function race(t: Course, c: Car, pack: import('./pack.ts').Pack, h: number, reduced: boolean) {
+    traffic.visible = wakes.visible = !!pack.length
+    pack.forEach(({ car, history }, i) => {
+      const { root, rig, paint } = racers[i]
+      root.visible =
+        !car.finish &&
+        car.s - c.s < 300 &&
+        car.s - c.s > -100 &&
+        (!!car.respawnAt || !(car.s < c.s - 2 && car.s > c.s - 10 && Math.abs(car.u - c.u) < 2.4))
+      const fx = racers[i].fx
+      fx.group.visible = false
+      if (!root.visible) return
+      fx.style.value.set(0, 0, 0)
+      fx.update(t, car, h * 0.85, !reduced && Math.abs(car.s - c.s) < 85, (k) => history[k % 96])
+      place(t, car, root, rig, car.accel)
+      wreck(root, rig, car, reduced)
+      // Clear the chase lens as the tumbling chassis falls behind.
+      if (car.respawnAt && root.visible) {
+        const gap = car.s + rig.position.x - c.s
+        const overlap = smooth(5, 2, Math.abs(car.u + rig.position.z - c.u))
+        const tracking = car.wreckAt === c.scoredAt ? smooth(0.2, 0.41, (c.ticks - c.scoredAt) / 120) : 1
+        rig.scale.multiplyScalar(1 - tracking * overlap * smooth(-1, -6, gap))
+        if (rig.scale.x < 0.01) root.visible = false
+      }
+      paint.color.setHex([0x19688c, 0x8a162a, 0xce731c, 0x12594d, 0x504c71, 0xdcd8cd, 0x163970][i])
+      paint.roughness = 0.24
+      paint.metalness = 0.52
+    })
+  }
   const ready = new GLTFLoader().loadAsync('/mare.glb').then((glb) => {
     for (const name of ['Coach', 'FrontL', 'FrontR', 'RearL', 'RearR']) {
       const part = glb.scene.getObjectByName(name)!
@@ -259,6 +308,18 @@ export function createCars() {
       q.renderOrder = 3
       playerRig.add(p)
       ghostRig.add(q)
+      const neutral = geo.clone(),
+        col = neutral.getAttribute('color')
+      for (let i = 0; i < col.count; i++) {
+        const v = Math.max(col.getX(i), col.getY(i), col.getZ(i))
+        col.setXYZ(i, v, v, v)
+      }
+      for (const { rig, paint } of racers) {
+        const mesh = new T.Mesh(neutral, name === 'Coach' ? paint : mat)
+        mesh.position.copy(part.position)
+        mesh.name = name
+        rig.add(mesh)
+      }
     }
   })
   const place = (track: Course, c: Ghost, obj: T.Group, rig: T.Group, accel: number) => {
@@ -281,6 +342,35 @@ export function createCars() {
       }
     }
   }
+  function wreck(root: T.Group, rig: T.Group, c: Car, reduced: boolean) {
+    const age = (c.ticks - c.wreckAt) / 120
+    // Initial impulse, suspended roll, then a shorter rebound and slide.
+    const k = c.respawnAt && !reduced ? clamp(age / (root === vehicle ? 2.16 : 1.65)) : 0
+    if (c.respawnAt && (k >= 1 || reduced)) root.visible = false
+    const direction = c.bumpSide > 0 ? -1 : 1
+    const flight = clamp(k / 0.69),
+      rebound = clamp((k - 0.69) / 0.31)
+    const spin = 1 - (1 - k) ** 1.65
+    rig.position.y =
+      (2.2 + c.bumpPower * 1.35) * 4 * flight * (1 - flight) +
+      0.8 * 4 * rebound * (1 - rebound) +
+      0.45 * Math.abs(Math.sin(spin * Math.PI * 2))
+    // Carry the victim with the striker briefly before aerodynamic drag takes over.
+    const travel = wreckTravel(c, root === vehicle)
+    rig.position.x = k ? Math.max(7 * spin, travel) : 0
+    rig.position.z = direction * Math.min(2.6, Math.max(0, 5.4 - direction * c.u)) * spin
+    rig.rotation.x = direction * spin * Math.PI * 2
+    rig.rotation.y += direction * spin * 4.1
+    rig.scale.setScalar(1 - smooth(0.94, 1, k))
+    for (const part of rig.children) {
+      if (!part.name || part.name === 'Coach') continue
+      const rest = (part.userData.rest ??= part.position.clone())
+      part.position.copy(rest)
+      part.position.z += Math.sign(rest.z) * k * 1.65
+      part.position.y += k * (part.name.startsWith('Front') ? 1.4 : -0.32)
+      part.rotation.x = k * 7
+    }
+  }
   function drive(
     track: Course,
     c: Car,
@@ -290,6 +380,7 @@ export function createCars() {
     steady: boolean,
   ) {
     place(track, c, vehicle, playerRig, c.accel)
+    wreck(vehicle, playerRig, c, steady)
     shine.value = high ? 1 : 0
     portal.value.w = 0
     const streak = track.cal.streak
@@ -325,6 +416,9 @@ export function createCars() {
   return {
     vehicle,
     ghost,
+    wakes,
+    traffic,
+    race,
     ghostOpacity: ghostMat.uniforms.alpha,
     drive,
     ready,

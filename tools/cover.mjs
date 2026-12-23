@@ -63,7 +63,7 @@ try {
     await p.goto(base)
     await p.waitForSelector('#user')
     await p.evaluate(() => document.fonts.ready)
-    assert.equal(await p.locator('[role=img][aria-label="git.gp"]').count(), 1)
+    assert.equal(await p.locator('[role=img][aria-label="GitGP × NFS Unbound"]').count(), 1)
     assert.equal(await p.locator('.home h1').innerText(), 'Your commits build the track.')
     assert.equal(await p.locator('button:visible').count(), 3)
     assert.equal(
@@ -71,7 +71,10 @@ try {
       0,
     )
     assert.equal(await p.locator('.home [data-do=example]').innerText(), 'Race demo track')
-    assert.equal(await p.locator('.home .byline').getAttribute('href'), 'https://x.com/handotdev')
+    assert.deepEqual(await p.locator('.home .byline a').evaluateAll((a) => a.map((x) => x.href)), [
+      'https://shipar.vercel.app/',
+      'https://x.com/handotdev',
+    ])
     assert.equal(await p.locator('#solo button').innerText(), 'Race')
     assert.equal(await p.locator('#user').getAttribute('placeholder'), 'GitHub username')
     assert.equal(await p.evaluate(() => window.gpuContexts), 0)
@@ -91,6 +94,8 @@ try {
     assert(bounds[3].every(([x, y]) => x >= 44 && y >= 44))
     const sheet = await background(p, await snap('start'))
     const toggle = p.locator('.toggle')
+    await p.keyboard.press('Tab')
+    assert(await p.locator('.grid input').evaluate((e) => e === document.activeElement))
     await p.keyboard.press('Tab')
     assert(await p.locator('#user').evaluate((e) => e === document.activeElement))
     await p.keyboard.press('Enter')

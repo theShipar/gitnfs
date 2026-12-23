@@ -42,7 +42,8 @@ export const common = `
 uniform sampler2D noiseMap;
 uniform vec3 solar;
 uniform float clock;
-uniform float night;
+uniform float night,edition;
+uniform vec2 impulse;uniform float ignition;
 const vec3 lunar=vec3(.9567,.2393,-.1653);
 float sat(float v){return clamp(v,0.,1.);}
 float hash(vec2 p){vec3 p3=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
@@ -78,10 +79,34 @@ vec3 atmosphere(vec3 r){
     dusk=mix(dusk,vec3(1.,.943,.831)*(.81+.32*crater),1.-smoothstep(.033,.0345,d));
     air=mix(air,dusk,night);
   }
+  if(edition>0.){
+    // Cel layers share the same sky direction in glass and sea reflections.
+    vec3 horizonInk=mix(vec3(1.,.77,.39),vec3(1.,.18,.41),smoothstep(.015,.22,t));
+    vec3 skyInk=mix(horizonInk,vec3(.34,.19,.68),smoothstep(.13,.46,t));
+    skyInk=mix(skyInk,vec3(.048,.124,.38),smoothstep(.38,.84,t));
+    skyInk=mix(skyInk,mix(vec3(.63,.12,.56),vec3(.035,.055,.22),smoothstep(.0,.35,t)),night);
+    float paint=clouds+.14*texture2D(noiseMap,p*vec2(.34,2.1)).r;
+    float wisp=smoothstep(.022,.12,t)*(1.-smoothstep(.76,.94,t));
+    vec3 underside=mix(vec3(.43,.15,.54),vec3(.108,.09,.32),night);
+    vec3 rim=mix(vec3(1.,.72,.48),vec3(.69,.28,.73),night);
+    skyInk=mix(skyInk,mix(rim,underside,smoothstep(.995,1.02,paint)),wisp*.8*smoothstep(.962,.981,paint));
+    vec3 dir=normalize(vec3(1.,.235,-.116));
+    float radius=length(r-dir);
+    float disc=1.-smoothstep(.117,.119,radius);
+    float slit=smoothstep(.12,.22,fract((r.y+.003)*60.));
+    disc*=mix(slit,1.,smoothstep(.13,.245,r.y));
+    vec3 gold=mix(vec3(1.,.96,.65),vec3(.73,1.,1.),night);
+    skyInk+=gold*.21*exp(-8.*radius);
+    skyInk=mix(skyInk,gold,max(disc,1.-smoothstep(.0002,.0017,abs(radius-.135))));
+    air=mix(air,skyInk,edition*.96);
+  }
   return air;
 }
 `
 export const uniforms = {
+  edition: { value: 0 },
+  ignition: { value: 0 },
+  impulse: { value: new T.Vector2() },
   noiseMap: { value: noise },
   solar: { value: sunVector },
   clock: { value: 0 },
@@ -290,6 +315,10 @@ export function ocean(gridColor: T.Color) {
           blue+=vec3(.879,.899,1.)*pow(sat(dot(R,normalize(lunar))),499.)*1.25*(1.-shade);
           foam=mix(foam,mix(blue,vec3(.292,.31,.525),mist),night);
         }
+        float streak=smoothstep(.63,.69,texture2D(noiseMap,q*vec2(.009,.14)+n*.08).g);
+        vec3 lagoon=mix(vec3(.095,.066,.31),vec3(.03,.79,.87),sat(foam.g*.96));
+        lagoon+=streak*vec3(.59,.27,.24)*(.9-.64*night);
+        foam=mix(foam,lagoon,edition*(.56-.27*fr));
         gl_FragColor=vec4(mix(gridColor,foam,smoothstep(0.,.48,morph)),1.);
       }`,
     }),

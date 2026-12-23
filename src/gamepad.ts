@@ -18,6 +18,7 @@ export function readPad(pad: Pick<Gamepad, 'buttons' | 'axes'>, previous: number
     gas: down(7) || down(12),
     brake: down(6) || down(13),
     drift: down(0),
+    ...(down(5) ? { nitro: true } : {}),
     reset: pressed(1),
   }
   return { controls, mask, restart: pressed(2), camera: pressed(3), pause: pressed(9) }

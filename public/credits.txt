@@ -1056,3 +1056,11 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Vehicle recordings — CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+Trimmed, filtered, gain matched and RPM aligned from Freesound HQ MP3s.
+motor.wav — Big Block V8 Rev.mp3 by Henaway https://freesound.org/people/Henaway/sounds/127980/
+exhaust.wav — 2019 Porsche Cayenne Slowly Revving by Robo9418 https://freesound.org/people/Robo9418/sounds/840305/
+onload.wav — auto5.wav by escortmarius https://freesound.org/people/escortmarius/sounds/141459/
+clutch.wav — S011_Gear_Change_Mono.wav by Pól https://freesound.org/people/P%C3%B3l/sounds/385936/
+selector.wav — gear select.wav by greatsoundstube https://freesound.org/people/greatsoundstube/sounds/629324/

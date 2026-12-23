@@ -1,3 +1,4 @@
+import { printArt } from './printArt.ts'
 import * as T from 'three'
 import { smooth } from './calendar.ts'
 import { sunVector, uniforms as atmosphere } from './sea.ts'
@@ -8,18 +9,21 @@ import { obscurance, resolveContact } from './contactLight.ts'
 import { reflectionPass, resolveWet } from './wet.ts'
 // The painted shaders in this project express colours in display space.
 // Decode those surfaces when drawing into a linear compositing target.
+const ink = { value: 0 }
 const linear = { value: 0 }
 export function prepareOptics(root: T.Object3D) {
   root.traverse((o) => {
     const m = (o as T.Mesh).material
     if (!(m instanceof T.ShaderMaterial) || m.uniforms.linearPass) return
-    m.uniforms = { ...m.uniforms, linearPass: linear }
+    m.uniforms = { ...m.uniforms, linearPass: linear, inkAmount: ink }
     m.fragmentShader =
       m.fragmentShader.replace(/void\s+main\s*\(\s*\)/, 'void original()') +
       `
+      ${printArt}
       uniform float linearPass;
       void main(){
         original();
+        if(linearPass<.5 && inkAmount>0.) gl_FragColor.rgb=screenPrint(gl_FragColor.rgb);
         if(linearPass>.5){
           vec3 v=gl_FragColor.rgb;
           gl_FragColor.rgb=mix(pow(max((v+.055)/1.055,vec3(0.)),vec3(2.4)),v/12.92,lessThanEqual(v,vec3(.04045)));
@@ -76,9 +80,10 @@ void main(){
   gl_FragColor=vec4(hot,glow);
 }`
 const print = `
+${printArt}
 varying vec2 p;
 uniform vec2 pixel;
-uniform float speed,mixLens,exposure,night;
+uniform float warp,speed,mixLens,exposure,night;
 uniform vec3 car,ghost;
 uniform vec4 shutter;
 uniform mat4 unproject;
@@ -108,15 +113,18 @@ void main(){
     float protectCar=max(protect(w,car),protect(w,ghost));
     vec4 prev=ndc+shutter*wp.w;
     vec2 flow=(prev.xy/prev.w-ndc.xy)*.5;
-    flow*=1.-protectCar;
+    vec2 ray=p-vec2(.5,.53);
+ float stretch=warp*smoothstep(.15,.61,length(ray));
+ flow=(flow-ray*stretch*.18)*(1.-protectCar);
+
     float len=length(flow);
     if(len>.00014){
-      flow*=min(1.,.036/len);
+      flow*=min(1.,(.036+.086*stretch)/len);
       float seed=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
       vec3 total=c*1.44;
       float sum=1.44;
       for(int i=0;i<9;i++){
-        float f=(float(i)+seed)/9.-.5;
+        float f=(float(i)+seed)/9.-.5+.47*stretch;
         vec2 uv=clamp(p+flow*f,0.,1.);
         float w=1.-abs(f)*.79;
         total+=texture2D(frame,uv).rgb*w;
@@ -140,6 +148,17 @@ void main(){
   c=mix(c,graded,mixLens);
   c*=exposure;
   c=mix(pow(c,vec3(1./2.4))*1.055-.055,c*12.92,lessThanEqual(c,vec3(.0031308)));
+  if(inkAmount>0.){
+    vec2 delta=p-.5;
+    float periphery=smoothstep(.23,.57,length(delta));
+    vec2 shift=delta*pixel*3.6*periphery;
+    vec3 split=vec3(texture2D(frame,p+shift).r,0.,texture2D(frame,p-shift).b);
+    vec3 original=texture2D(frame,p).rgb;
+    c.rb+=inkAmount*periphery*.48*(sqrt(split.rb)-sqrt(original.rb));
+    float edgeDepth=max(abs(texture2D(depth,p+vec2(pixel.x,0.)).r-z),abs(texture2D(depth,p+vec2(0.,pixel.y)).r-z));
+    c=screenPrint(c);
+    c=mix(c,vec3(.044,.035,.107),inkAmount*.76*smoothstep(.00013,.0018,edgeDepth));
+  }
   gl_FragColor=vec4(c,1.);
 }`
 export function lens() {
@@ -155,6 +174,7 @@ export function lens() {
     magFilter: T.NearestFilter,
   })
   const uniforms = {
+    inkAmount: ink,
     night: atmosphere.night,
     wet: { value: wet.texture },
     normalHint: { value: new T.Vector3() },
@@ -166,6 +186,7 @@ export function lens() {
     lights: { value: glow.texture },
     unproject: { value: new T.Matrix4() },
     pixel: { value: new T.Vector2() },
+    warp: { value: 0 },
     speed: { value: 0 },
     mixLens: { value: 1 },
     shutter: { value: new T.Vector4() },
@@ -230,7 +251,8 @@ export function lens() {
     else uniforms.ghost.value.set(0, -50, 0)
     uniforms.mixLens.value = fade
     uniforms.speed.value = blur
-    const shutter = (0.0048 + 0.0036 * smooth(0, 0.28, c.boost)) * blur
+    uniforms.warp.value = blur * c.cameraBoost
+    const shutter = (0.0048 + 0.0036 * smooth(0, 0.28, c.boost)) * blur * (1 - 0.36 * ink.value)
     const x = c.v * Math.cos(m.yaw) - c.side * Math.sin(m.yaw),
       z = c.v * Math.sin(m.yaw) + c.side * Math.cos(m.yaw)
     uniforms.shutter.value
@@ -252,5 +274,5 @@ export function lens() {
     renderer.render(compose, raw)
     linear.value = 0
   }
-  return { prepare, render, frame, linear }
+  return { prepare, render, frame, linear, ink }
 }
