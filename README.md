@@ -22,7 +22,37 @@ Both builds ran the demo circuit in Chrome at 1366 × 768. The driving captures 
 - **Street race** puts seven AI rivals on the grid. Draft, drift and use nitro to overtake. A nitro knockout takes a car out for five seconds.
 - **Online** lets you invite a friend. Live rooms depend on a WebSocket connection. Use a challenge link if the room is unavailable.
 
-The desktop menu runs a demo driver with a mouse-controlled camera. Small screens use a prerecorded preview. The minimap projects road edges, city parcels and drivers through a shared perspective camera. Colored dots mark rivals and the yellow arrow shows your heading.
+The desktop menu runs a demo driver with a mouse-controlled camera. Small screens use a prerecorded preview.
+
+## New racing features
+
+### Drift and corner exits
+
+Hold **Shift** or **M** while steering into a bend. Even a short slide adds nitro to the tank beside the speedometer. For a stronger exit, watch the corner cue and release drift as the meter turns lime. A clean release launches you onto the straight.
+
+### Nitro and Perfect Nitro
+
+1. Stay on the throttle and tap **Space**. The gauge drains as you accelerate. A full tank gives up to **10 seconds** of boost.
+2. Release Space and tap it again **1.2 to 2.5 seconds** after ignition. Watch for the timing cue on the same gauge.
+3. Finish a perfect burn to earn **35% of a tank** back. Miss the window and normal nitro keeps running.
+
+Braking or drifting cuts the boost. A wall scrape alone leaves it running.
+
+### Seven AI rivals and knockdowns
+
+In **Street race**, seven drivers look for open passing lanes, drift through corners and use nitro. Check the live standings for position changes and hold **B** to see who is closing in.
+
+A driver using nitro can knock down another car by hitting it with enough closing speed. The game checks who drove into whom, so getting rear-ended while boosting doesn’t earn a knockdown. The same rule applies to you and the AI. A slow-motion camera follows the impact, and the wrecked car respawns after **five seconds**.
+
+### 3D minimap
+
+The road edges, buildings and cars share one perspective camera. It looks ahead into turns while the yellow arrow follows your car’s heading. Use the bright route to spot the next bend and the checkered flag to find the finish. When rivals bunch up, their colored markers spread apart and thin lines point back to their positions.
+
+### Drift smoke, sound and cameras
+
+- **Tire smoke** rolls off each rear wheel. Your car gets painted red clouds with turquoise highlights, while rivals leave neutral smoke.
+- **Engine audio** blends recorded engine, exhaust and gear sounds as you accelerate and shift. See the [recording credits](public/credits.txt).
+- **Race cameras** switch with **V**. At the finish, the camera sweeps around the slowing car as your time and position appear. Choose **Replay** to watch the run again.
 
 ## Start the game
 
@@ -57,8 +87,6 @@ The mirror opens automatically in reverse. To look behind while racing, hold B, 
 When a recorded lap is available, its ghost appears by default. Toggle **Show ghost car** in the pause menu to hide it and keep the timing comparison. This browser remembers your choice.
 
 Look for 100 m and 50 m boards before the tighter turns. When the turn sign goes red, brake toward the speed shown. The car loses grip if you enter too fast. A graze scrubs speed while a hard angled impact rotates the car. Countersteer to leave the wall. Time trials set a bronze, silver and gold time for each calendar. On the demo aim for 1:30.000, 1:21.500 and 1:16.000.
-
-Drifts refill nitro. A full tank lasts ten seconds. A well-timed second tap earns a 35% refill when perfect nitro finishes. Missing the timing window keeps normal nitro active. Braking or drifting stops the boost. A clean drift through a corner can also trigger an exit launch.
 
 On touchscreens the car accelerates automatically. Slide one thumb between the arrows while the other moves from Brake to Drift. On a standard gamepad steer with the left stick, use RT and LT for throttle and brake, and A to drift. Settings include reduced motion, auto-throttle and graphics quality.
 
