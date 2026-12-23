@@ -30,6 +30,10 @@ The desktop menu runs a demo driver with a mouse-controlled camera. Small screen
 
 Hold **Shift** or **M** while steering into a bend. Even a short slide adds nitro to the tank beside the speedometer. For a stronger exit, watch the corner cue and release drift as the meter turns lime. A clean release launches you onto the straight.
 
+| Drift smoke through a left turn | Perfect exit and acceleration |
+| --- | --- |
+| ![Drift smoke through a left turn](docs/features/drift.jpg) | ![Perfect exit and acceleration](docs/features/exit.jpg) |
+
 ### Nitro and Perfect Nitro
 
 1. Stay on the throttle and tap **Space**. The gauge drains as you accelerate. A full tank gives up to **10 seconds** of boost.
@@ -38,21 +42,43 @@ Hold **Shift** or **M** while steering into a bend. Even a short slide adds nitr
 
 Braking or drifting cuts the boost. A wall scrape alone leaves it running.
 
+| Standard nitro with blue trails | Perfect Nitro with gold trails |
+| --- | --- |
+| ![Standard nitro with blue trails](docs/features/nitro.jpg) | ![Perfect Nitro with gold trails](docs/features/perfect.jpg) |
+
 ### Seven AI rivals and knockdowns
 
 In **Street race**, seven drivers look for open passing lanes, drift through corners and use nitro. Check the live standings for position changes and hold **B** to see who is closing in.
 
 A driver using nitro can knock down another car by hitting it with enough closing speed. The game checks who drove into whom, so getting rear-ended while boosting doesn’t earn a knockdown. The same rule applies to you and the AI. A slow-motion camera follows the impact, and the wrecked car respawns after **five seconds**.
 
+| Chasing seven AI rivals | Nitro knockdown from behind |
+| --- | --- |
+| ![Chasing seven AI rivals](docs/features/rivals.jpg) | ![Nitro knockdown from behind](docs/features/knockdown.jpg) |
+
+| Getting wrecked by a rival | Checking the pack in the rearview mirror |
+| --- | --- |
+| ![Getting wrecked by a rival](docs/features/wreck.jpg) | ![Checking the pack in the rearview mirror](docs/features/mirror.jpg) |
+
 ### 3D minimap
 
 The road edges, buildings and cars share one perspective camera. It looks ahead into turns while the yellow arrow follows your car’s heading. Use the bright route to spot the next bend and the checkered flag to find the finish. When rivals bunch up, their colored markers spread apart and thin lines point back to their positions.
+
+![Minimap showing the road, city blocks, rival markers and yellow player arrow](docs/features/map.jpg)
 
 ### Drift smoke, sound and cameras
 
 - **Tire smoke** rolls off each rear wheel. Your car gets painted red clouds with turquoise highlights, while rivals leave neutral smoke.
 - **Engine audio** blends recorded engine, exhaust and gear sounds as you accelerate and shift. See the [recording credits](public/credits.txt).
 - **Race cameras** switch with **V**. At the finish, the camera sweeps around the slowing car as your time and position appear. Choose **Replay** to watch the run again.
+
+| Painted tire smoke and streak milestone | Cockpit view through a bend |
+| --- | --- |
+| ![Painted tire smoke and streak milestone](docs/features/camera.jpg) | ![Cockpit view through a bend](docs/features/cockpit.jpg) |
+
+| Finish camera at the line | Race results and replay controls |
+| --- | --- |
+| ![Finish camera at the line](docs/features/finish.jpg) | ![Race results and replay controls](docs/comparison/after-finish.jpg) |
 
 ## Start the game
 
