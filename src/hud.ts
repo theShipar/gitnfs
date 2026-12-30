@@ -1,4 +1,4 @@
-import { blueCar, redCar, colorFor } from './livery.ts'
+import { badgeColorFor, blueCar, redCar, colorFor } from './livery.ts'
 import { circuitName, trackLabel, TODAYS_RECORD } from './labels.ts'
 import { boundaries, gear } from './sound.ts'
 import { GO } from './grid.ts'
@@ -64,7 +64,7 @@ export type Status = {
   recordTime?: number
   live?: boolean
   friend?: {
-    seat: 0 | 1
+    seat: number
     lead: number
     gapMs?: number
     hidden: boolean
@@ -401,9 +401,13 @@ export class Hud {
         ? st.ghostName === 'CPU'
           ? 'CPU  /  REPLAY'
           : 'REPLAY'
-        : st.live
-          ? 'LIVE  ·  ' + (st.badge || 'DUEL')
-          : st.badge || 'TIME TRIAL'
+        : st.friend
+          ? this.world.pack.length > 1
+            ? 'ONLINE  ·  ' + (this.world.pack.length + 1) + 'P'
+            : 'LIVE  ·  DUEL'
+          : st.live
+            ? 'LIVE  ·  ' + (st.badge || 'DUEL')
+            : st.badge || 'TIME TRIAL'
     g.save()
     let grad = g.createLinearGradient(0, 0, 0, H)
     grad.addColorStop(0, '#0015149c')
@@ -488,10 +492,11 @@ export class Hud {
       g.fill()
       g.stroke()
       g.restore()
-      if (!short)
+      if (!short) {
+        const visible = rows.length <= 5 ? rows.length : 4
         rows.forEach((row, i) => {
-          const start = Math.max(0, Math.min(rank - 2, rows.length - 4))
-          if (i < start || i >= start + 4) return
+          const start = Math.max(0, Math.min(rank - 2, rows.length - visible))
+          if (i < start || i >= start + visible) return
           const y = 65 + 22 * (i - start),
             me = row === player,
             fg = me ? black : light
@@ -500,6 +505,7 @@ export class Hud {
           this.text(fitLabel(row.name.toUpperCase(), 13), 29, y + 10, 13, fg, 'left', cond, 400, 82)
           this.text(me ? '--' : gap(row.delta), 174, y + 10, 12, fg, 'right', mono, 700, 60)
         })
+      }
       g.restore()
     }
     const end = st.practice?.exit ?? t.length
@@ -1347,7 +1353,8 @@ export class Hud {
       g.translate(64, 108)
       this.tag(275, 36, acid)
       this.text(
-        (world.pack.length ? 'P' + position + ' / 8    ' : '') + time(c.finish),
+        (world.pack.length ? 'P' + position + ' / ' + (world.pack.length + 1) + '    ' : '') +
+          time(c.finish),
         137,
         19,
         23,
@@ -1368,7 +1375,7 @@ export class Hud {
         const x = clamp((W * (anchor.x + 1)) / 2, 48, W - 48),
           y = clamp((H * (1 - anchor.y)) / 2 - 10, 76, H - 45)
         g.globalAlpha = smooth(5.2, 5.62, intro)
-        const colour = seat ? blueCar : '#cf3213'
+        const colour = badgeColorFor(seat)
         rounded(g, x - 26, y - 14, 52, 28, 6, colour)
         g.beginPath()
         g.moveTo(x - 6, y + 13)
@@ -1388,13 +1395,13 @@ export class Hud {
         g.globalAlpha = smooth(0.24, 1, fade)
         const x = W / 2,
           y = H / 2
-        rounded(g, x - 30, y - 58, 60, 28, 6, seat ? blueCar : '#cf3213')
+        rounded(g, x - 30, y - 58, 60, 28, 6, badgeColorFor(seat))
         this.text(colorFor(seat), x, y - 44, 15, light, 'center', sans, 600)
         this.text('Reconnecting…', x, y + 3, 24, paper, 'center', sans, 600)
         this.text('Your seat is reserved.', x, y + 34, 15, '#b6c5c1', 'center', sans, 500)
       } else if (warning || waiting) {
         g.globalAlpha = 1
-        const text = warning || 'Finished. Waiting for your friend…'
+        const text = warning || 'Finished. Waiting for other drivers…'
         const width = Math.min(W - 24, text.length * 8 + 32)
         const underMap = !hidden && intro >= GO && W / H <= 1.1 ? this.mapBox[1] + this.mapBox[3] + 22 : 0
         const y = Math.max(90, H * 0.25, underMap)

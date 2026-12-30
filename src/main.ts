@@ -18,6 +18,7 @@ import { startAudio, soundFrame, clickSound } from './sound.ts'
 import { graphic } from './poster.ts'
 import { mountShare, shareSheet } from './share.ts'
 import { Friend } from './friend.ts'
+import { colorFor, hexFor, seatPaintHex } from './livery.ts'
 import type { Garage } from './garage.ts'
 import type { Car } from './drive.ts'
 import { grid as pairGrid } from './contact.ts'
@@ -28,6 +29,7 @@ import {
   strikeRate,
   BOOST_DURATION,
   DT,
+  HZ,
   MAX_TICKS,
   inReverse,
   time,
@@ -919,18 +921,42 @@ export function startGame(landing: () => void, physical: Set<string>) {
     if (intro <= 1 && !outro) prime()
     const match = friend?.sim
     world.showEffects = friend?.effects ?? true
+    world.ownSeat = match?.seat
+    world.touch = match?.predicted.touch
     world.strike = match?.strike?.audioOnly ? undefined : match?.strike
-    world.traffic = match
-      ? { car: match.rival, trace: match.rivalTrace, touch: match.predicted.touch }
-      : undefined
+    world.traffic = undefined
     const car = match ? runOff(driver.car, elapsed) : driver.car
     if (touch && view === 'race' && intro < GO) {
       ui.firstElementChild?.classList.toggle('lights', intro >= 5)
     }
     const live = room?.opponent(car, track)
-    world.pack = view === 'race' && !practice && !room && !match && !capture ? racers : []
+    const onlinePack: Pack = match
+      ? match.rivals.map(({ seat: rivalSeat, car: rivalCar, trace: rivalTrace }) => {
+          const shown = runOff(rivalCar, elapsed)
+          const delta =
+            match.count === 2 && match.gapMs !== undefined
+              ? -match.gapMs
+              : rivalCar.finish
+                ? rivalCar.finish - (driver.car.finish || (driver.car.ticks * 1000) / HZ)
+                : (1000 * (driver.car.s - rivalCar.s)) / Math.max(18, (driver.car.v + rivalCar.v) * 0.5)
+          return {
+            history: [],
+            trace: rivalTrace,
+            name: colorFor(rivalSeat).toUpperCase(),
+            color: hexFor(rivalSeat),
+            paintHex: seatPaintHex[rivalSeat],
+            lane: shown.u,
+            car: shown,
+            delta,
+            s: shown.s,
+            u: shown.u,
+            online: true,
+          }
+        })
+      : []
+    world.pack = match ? onlinePack : view === 'race' && !practice && !room && !capture ? racers : []
     const ghost = match
-      ? { ...runOff(match.rival, elapsed), seat: match.other }
+      ? undefined
       : world.pack.length
         ? undefined
         : room && !target
@@ -2296,19 +2322,35 @@ export function startGame(landing: () => void, physical: Set<string>) {
           )
         if (!current()) return
         prime()
-        const { cars } = pairGrid()
+        const { cars } = pairGrid(0, Math.max(2, seat + 1))
         const other = seat === 0 ? 1 : 0
-        const rival = { ...cars[other], seat: other as 0 | 1 }
+        const rival = { ...cars[other], seat: other }
         // Exercise the driving shader variants, including tyre spray, marks
         // and exhaust, while the lobby is covering the canvas. This visual
         // sample never reaches the simulation or a displayed starting grid.
+        world.ownSeat = seat
+        world.touch = undefined
         world.strike = world.traffic = undefined
         if (!pref.motion) {
           const launch = { ...cars[seat], v: 8, accel: 17, boost: 1 }
-          world.traffic = { car: launch, trace: () => launch }
-          world.frame(launch, GO, 0, false, rival, () => launch)
+          world.pack = [
+            {
+              history: [],
+              trace: () => launch,
+              name: colorFor(other).toUpperCase(),
+              color: hexFor(other),
+              paintHex: seatPaintHex[other],
+              lane: cars[other].u,
+              car: launch,
+              delta: 0,
+              s: launch.s,
+              u: launch.u,
+              online: true,
+            },
+          ]
+          world.frame(launch, GO, 0, false, undefined, () => launch)
           primeCanvas()
-          world.traffic = undefined
+          world.pack = []
         }
         world.frame(cars[seat], 6.9, 0, pref.motion, rival)
         if (pref.motion) primeCanvas()
@@ -2346,7 +2388,7 @@ export function startGame(landing: () => void, physical: Set<string>) {
       exit() {
         friend = undefined
         if (world) world.showEffects = true
-        if (world) world.strike = world.traffic = undefined
+        if (world) world.ownSeat = world.touch = world.strike = world.traffic = undefined
         // Garage manages history. Back or another invite may already have a new destination.
         if (view !== 'home') home(false)
         else {

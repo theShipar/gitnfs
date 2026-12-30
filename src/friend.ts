@@ -2,7 +2,8 @@ import { type Year, year } from './calendar.ts'
 import { capture, type FriendRound } from './analytics.ts'
 import { course, type Course } from './course.ts'
 import { idle, time, type Input } from './drive.ts'
-import { type Seat } from './contact.ts'
+import { MAX_PLAYERS, type Seat } from './contact.ts'
+import { colorFor } from './livery.ts'
 import { icon } from './shell.ts'
 import { Garage, driverBadge, pitButton } from './garage.ts'
 import { Prediction, RaceClock } from './prediction.ts'
@@ -42,8 +43,11 @@ const errors: Record<string, [string, string]> = {
   busy: ['All rooms are busy', 'Try creating a race again in a minute.'],
   replaced: ['Race opened elsewhere', 'Your car is now in another tab.'],
   seat: ['Seat unavailable', 'Open the original invite in the browser you used to join.'],
-  full: ['This race is full', 'Both cars have a driver. Start a new race to invite someone else.'],
-  left: ['Your friend left', 'This race has ended. You can start another one from home.'],
+  full: [
+    'This race is full',
+    `All ${MAX_PLAYERS} cars have a driver. Start a new race to invite someone else.`,
+  ],
+  left: ['Race ended', 'Not enough drivers remain. You can start another race from home.'],
   calendar: ['Track unavailable', 'Check the GitHub username, or try the demo track.'],
   connection: ['Room unavailable', 'Check your connection and try the link again.'],
   bad: ['Race interrupted', 'Reload the original invite to try again.'],
@@ -139,7 +143,7 @@ export class Friend {
             ? 'Connection lost. This race is over.'
             : this.state.outcome.why === 'left'
               ? ''
-              : 'Your friend left the race.',
+              : 'Other drivers left the race.',
       )
       return
     }
@@ -288,7 +292,7 @@ export class Friend {
     if (this.sentReady === r) return
     this.sentReady = r
     this.send({ t: 'prepared', r, tag: this.ticket.tag })
-    if (this.ticket.seat === 1) this.send({ t: 'ready', r, tag: this.ticket.tag })
+    if (this.ticket.seat > 0) this.send({ t: 'ready', r, tag: this.ticket.tag })
   }
   private visibility = () => {
     if (!document.hidden) {
@@ -334,7 +338,16 @@ export class Friend {
         if (this.state?.phase === 'race' && m.outcome && this.panel.seat === 0)
           capture('multiplayer_round_ended', { ...this.details(m), end_reason: m.outcome.why })
         if (!this.sim || this.sim.round !== m.r) {
-          this.sim = new Prediction(this.course, this.panel.seat, m.r, this.sequence)
+          const active = m.active ?? m.connected
+          const count = Math.max(2, active.lastIndexOf(true) + 1)
+          this.sim = new Prediction(
+            this.course,
+            this.panel.seat,
+            m.r,
+            this.sequence,
+            count,
+            active.slice(0, count),
+          )
           this.sequence = 0
         }
         this.state = m
@@ -349,10 +362,9 @@ export class Friend {
         this.sim.receive(m)
         if (this.sim.base !== m) return
         if (!this.sim.coasting) this.disconnected = false
-        // The first finisher can leave before the other driver crosses.
         // Record each driver's official crossing, never a predicted time.
         const seat = this.panel.seat
-        if (previous && packedFinish(m.cars[seat]) && !packedFinish(previous.cars[seat])) {
+        if (previous && m.cars[seat] && packedFinish(m.cars[seat]) && !packedFinish(previous.cars[seat])) {
           const car = unpackCar(m.cars[seat])
           capture('race_finished', {
             ...this.details(this.state),
@@ -382,22 +394,29 @@ export class Friend {
         this.hooks.stop()
         this.results(s.outcome)
       }
-      const ready = s.again[this.panel.seat],
-        other = s.again[this.panel.seat === 0 ? 1 : 0]
+      const me = this.panel.seat
+      const ready = s.again[me]
+      const connectedIndices = s.connected.map((c, i) => (c ? i : -1)).filter((i) => i >= 0)
+      const othersWanted = connectedIndices.filter((i) => i !== me && s.again[i]).length
+      const totalVotes = connectedIndices.filter((i) => s.again[i]).length
       const again = this.panel.button('again')
-      const prepared = s.prepared[this.panel.seat] && this.connected && this.synced
-      if (again) again.disabled = ready || !prepared
+      const prepared = s.prepared[me] && this.connected && this.synced
+      if (again) again.disabled = ready || !prepared || connectedIndices.length < 2
       this.panel.note(
         !this.connected
           ? 'Reconnecting…'
           : !prepared
             ? 'Preparing your car…'
-            : !s.connected[1 - this.panel.seat]
-              ? 'Friend reconnecting…'
+            : connectedIndices.length < 2
+              ? 'Other drivers left the race.'
               : ready
-                ? 'Waiting for your friend…'
-                : other
-                  ? 'Your friend wants a rematch.'
+                ? connectedIndices.length === 2
+                  ? 'Waiting for your friend…'
+                  : `Rematch votes: ${totalVotes} / ${connectedIndices.length}`
+                : othersWanted
+                  ? connectedIndices.length === 2
+                    ? 'Your friend wants a rematch.'
+                    : `${othersWanted} driver${othersWanted > 1 ? 's' : ''} want a rematch.`
                   : '',
       )
     } else if (this.synced && this.loaded && this.sim && s.r !== this.statusRound) {
@@ -410,14 +429,24 @@ export class Friend {
   }
   get warning() {
     if (this.disconnected || performance.now() - this.heard > 1200) return 'Reconnecting…'
-    const rivalFinished = this.sim?.rival.finish
-    if (!rivalFinished && this.state?.connected.some((v) => !v)) return 'Friend reconnecting…'
+    const sim = this.sim
+    const s = this.state
+    if (s && sim) {
+      const reconnecting = s.active.some(
+        (on, i) => on && i !== this.panel.seat && !s.connected[i] && !sim.cars[i]?.finish,
+      )
+      if (reconnecting) return 'Driver reconnecting…'
+    }
     // Between the lights there are only heartbeat messages, up to one second apart.
-    if (this.state?.phase !== 'race') return ''
-    if (this.sim && !this.sim.own.finish) {
+    if (s?.phase !== 'race') return ''
+    if (sim && !sim.own.finish) {
+      let earliest = Infinity
+      for (const { car } of sim.rivals) {
+        if (car.finish) earliest = Math.min(earliest, car.finish)
+      }
       const ticks =
-        Math.min(RACE_LIMIT, rivalFinished ? Math.ceil(rivalFinished / TICK_MS) + LAST_CAR : Infinity) -
-        this.sim.predicted.tick
+        Math.min(RACE_LIMIT, earliest < Infinity ? Math.ceil(earliest / TICK_MS) + LAST_CAR : Infinity) -
+        sim.predicted.tick
       const left = Math.ceil((ticks * TICK_MS) / 1000)
       if (left > 0 && left <= 10) return left + ' s to finish'
     }
@@ -521,7 +550,7 @@ export class Friend {
     }
   }
   private results(outcome: Outcome) {
-    const { times, winner, margin, why } = outcome,
+    const { times, order, winner, margin, why } = outcome,
       me = this.panel.seat
     if (why === 'left' && !times.some(Boolean)) {
       this.panel.open(
@@ -533,8 +562,6 @@ export class Friend {
       this.panel.el.querySelector('.pit-name')!.textContent = this.panel.title
       return
     }
-    const first = winner ?? 0
-    const order = [first, 1 - first]
     const title =
       margin === 0
         ? 'Dead heat'
@@ -542,7 +569,9 @@ export class Friend {
           ? 'Time’s up'
           : winner === me
             ? 'You won'
-            : 'Your friend won'
+            : order.length === 2
+              ? 'Your friend won'
+              : colorFor(winner) + ' won'
     const label =
       margin === null
         ? why === 'left'
@@ -554,7 +583,7 @@ export class Friend {
     this.panel.open(
       'result',
       `<div class="pit-heading"><p class="pit-name"></p><h2 id="pit-title">${title}</h2><p>${label}</p></div>
-      <div class="pit-drivers">${order.map((i) => `<div>${driverBadge(i, me)}<strong>${times[i] ? time(times[i]) : 'DNF'}</strong></div>`).join('')}</div>
+      <div class="pit-drivers">${order.map((i, idx) => `<div><span>${order.length > 2 ? `${idx + 1}. ` : ''}${driverBadge(i, me)}</span><strong>${times[i] ? time(times[i]) : 'DNF'}</strong></div>`).join('')}</div>
       <div class="pit-tools">${pitButton('again', 'Rematch')}${pitButton('exit', 'Leave', true)}</div>
       <p role="status"></p>`,
       'again',

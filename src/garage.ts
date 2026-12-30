@@ -1,7 +1,7 @@
 import { miniature, colorFor } from './livery.ts'
 import { homeCard, inviteCard, invitePath, showCard } from './cards.ts'
 import { capture } from './analytics.ts'
-import type { Seat } from './contact.ts'
+import { MAX_PLAYERS, type Seat } from './contact.ts'
 import type { Status } from './race.ts'
 import './garage.css'
 
@@ -10,7 +10,7 @@ const closeButton = `<button type="button" class="pit-x" data-pit="exit" aria-la
 export const pitButton = (name: string, text: string, secondary = false) =>
   `<button type="button" class="pit-action${secondary ? ' light' : ''}" data-pit="${name}">${text}</button>`
 export const driverBadge = (seat: number, me: number) =>
-  `<span class="pit-driver">${miniature(seat ? 'blue' : 'one')}<strong>${colorFor(seat)}</strong>${seat === me ? '<span>(you)</span>' : ''}</span>`
+  `<span class="pit-driver">${miniature(seat)}<strong>${colorFor(seat)}</strong>${seat === me ? '<span>(you)</span>' : ''}</span>`
 
 // Native top layer keeps the modal above WebGL, traps focus, and leaves
 // the underlying form intact while the game and calendar load.
@@ -29,6 +29,7 @@ export class Garage {
   private copied = 0
   private started = false
   private phase = ''
+  private lobbyMask = ''
   constructor(
     name: string | undefined,
     id: string | undefined,
@@ -127,7 +128,7 @@ export class Garage {
       capture('multiplayer_invite_opened', { race_mode: 'multiplayer', player_role: 'guest' })
       this.open(
         'join',
-        `<div class="pit-welcome">${miniature('blue')}<h2 id="pit-title">Join your friend</h2><p>You’ll drive the blue car.</p></div>${pitButton('join', 'Join race')}`,
+        `<div class="pit-welcome">${miniature('two')}<h2 id="pit-title">Join the race</h2><p>Up to ${MAX_PLAYERS} drivers share the track.</p></div>${pitButton('join', 'Join race')}`,
         'join',
       )
     } else start()
@@ -143,6 +144,7 @@ export class Garage {
     if (!this.active) return
     const el = this.el
     this.phase = phase
+    if (phase !== 'lobby') this.lobbyMask = ''
     el.dataset.page = phase
     el.innerHTML = (closable ? closeButton : '') + body
     // A held Enter from Join must never activate Leave. The title gives
@@ -157,6 +159,7 @@ export class Garage {
   }
   hide() {
     this.phase = ''
+    this.lobbyMask = ''
     this.el.close()
     this.el.replaceChildren()
   }
@@ -166,7 +169,7 @@ export class Garage {
   busy(text: string) {
     this.open(
       'busy',
-      `<h2 id="pit-title">${this.id ? 'Private race' : 'Invite a friend'}</h2><p role="status" class="pit-loading"></p>`,
+      `<h2 id="pit-title">${this.id ? 'Private race' : 'Online lobby'}</h2><p role="status" class="pit-loading"></p>`,
     )
     this.note(text)
   }
@@ -199,13 +202,24 @@ export class Garage {
   }
   lobby(state: Status) {
     const host = this.seat === 0
+    const max = state.maxPlayers ?? MAX_PLAYERS
+    const occupied: number[] = []
+    for (let i = 0; i < max; i++) {
+      if (state.active?.[i] || state.connected[i] || i === 0 || i === this.seat) occupied.push(i)
+    }
+    if (occupied.length < 2) {
+      const next = occupied.includes(1) ? 0 : 1
+      occupied.push(next)
+      occupied.sort((a, b) => a - b)
+    }
+    const mask = occupied.join(',')
     if (this.phase !== 'lobby') {
       this.open(
         'lobby',
         `<button type="button" class="pit-audio" data-pit="audio" aria-label="Sound"></button>
-        <div class="pit-heading"><h2 id="pit-title">${host ? 'Invite a friend' : 'You’re in'}</h2><p class="pit-name"></p></div>
+        <div class="pit-heading"><h2 id="pit-title">${host ? 'Invite friends' : 'You’re in'}</h2><p class="pit-name"></p></div>
       ${host ? `<div class="pit-link"><input aria-label="Invite link" readonly spellcheck="false" inputmode="none">${pitButton('copy', 'Copy link')}</div>` : ''}
-      <div class="pit-drivers" aria-live="polite">${[0, 1].map((s) => `<div>${driverBadge(s, this.seat)}<span class="pit-state"></span></div>`).join('')}</div>
+      <div class="pit-drivers" aria-live="polite"></div>
       <p role="status"></p>
       ${host ? pitButton('ready', 'Start race') : ''}`,
         host ? 'copy' : 'title',
@@ -216,39 +230,60 @@ export class Garage {
         link.value = this.url
         link.onfocus = link.onclick = () => link.select()
       }
+      this.lobbyMask = ''
     }
-    const both = state.connected.every(Boolean)
-    const prepared = state.prepared.every(Boolean)
-    this.el.querySelectorAll<HTMLElement>('.pit-state').forEach((el, i) => {
+    const list = this.el.querySelector('.pit-drivers')!
+    if (this.lobbyMask !== mask) {
+      this.lobbyMask = mask
+      list.innerHTML = occupied
+        .map(
+          (s) => `<div data-seat="${s}">${driverBadge(s, this.seat)}<span class="pit-state"></span></div>`,
+        )
+        .join('')
+    }
+    const connectedSeats = occupied.filter((i) => state.connected[i])
+    const activeOccupied = occupied.filter((i) => state.active?.[i] || state.connected[i])
+    const enough = connectedSeats.length >= 2 && activeOccupied.every((i) => state.connected[i])
+    const allPrepared = activeOccupied.every((i) => state.prepared[i])
+    const guestsReady = activeOccupied.filter((i) => i > 0).every((i) => state.ready[i])
+    list.querySelectorAll<HTMLElement>('[data-seat]').forEach((row) => {
+      const i = Number(row.dataset.seat)
+      const el = row.querySelector<HTMLElement>('.pit-state')!
       const text = !state.connected[i]
         ? 'Waiting'
         : state.ready[i] || (state.prepared[i] && i === 0)
           ? 'Ready'
           : 'Loading…'
       if (text !== el.textContent) el.textContent = text
-      el.classList.toggle('online', state.connected[i])
+      el.classList.toggle('online', !!state.connected[i])
     })
     const start = this.button('ready')
     if (start) {
-      start.hidden = !both
-      start.disabled = !prepared || !state.ready[1] || state.ready[0]
+      start.hidden = !enough
+      start.disabled = !allPrepared || !guestsReady || state.ready[0]
+      start.textContent =
+        connectedSeats.length > 2 ? `Start race (${connectedSeats.length} drivers)` : 'Start race'
     }
     this.note(
-      state.r > 0 && both && (!prepared || !state.ready[1])
-        ? 'Start paused. Waiting for both drivers…'
-        : !both
+      state.r > 0 && enough && (!allPrepared || !guestsReady)
+        ? 'Start paused. Waiting for all drivers…'
+        : !enough
           ? host
-            ? 'Share the link to bring your friend in.'
-            : 'Waiting for the host to reconnect…'
-          : !prepared
-            ? 'Preparing both cars…'
+            ? `Share the link to invite up to ${max - 1} friends (${connectedSeats.length}/${max}).`
+            : !state.connected[0]
+              ? 'Waiting for the host to reconnect…'
+              : `Waiting for drivers (${connectedSeats.length}/${max})…`
+          : !allPrepared
+            ? 'Preparing cars…'
             : host
-              ? state.ready[1]
+              ? guestsReady
                 ? state.r > 0
-                  ? 'Both drivers are back. Start when ready.'
-                  : 'Both drivers ready.'
-                : 'Waiting for your friend…'
-              : 'Waiting for the host to start…',
+                  ? 'All drivers are back. Start when ready.'
+                  : connectedSeats.length < max
+                    ? `${connectedSeats.length}/${max} drivers ready. Start now or invite more.`
+                    : `All ${max} drivers ready.`
+                : 'Waiting for drivers to finish loading…'
+              : `Waiting for the host to start (${connectedSeats.length}/${max})…`,
     )
   }
   private manual() {

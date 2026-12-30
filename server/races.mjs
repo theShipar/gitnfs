@@ -7,13 +7,13 @@ import {
   Authority,
   CHECK_LIGHTS,
   COMMIT_START,
+  MAX_PLAYERS,
   PROTOCOL,
   RACE_LIMIT,
   TICK_MS,
   REJOIN,
   raceYear,
   result,
-  seats,
   signature,
 } from '../src/race.ts'
 
@@ -25,7 +25,8 @@ const second = 1000,
 // of driving and the input buffer, even for repeated rematches.
 const lifetime = 35 * minute
 const lastStart = lifetime - (RACE_LIMIT * TICK_MS + 14 * second)
-const both = () => [false, false]
+const empty = () => Array(MAX_PLAYERS).fill(false)
+const nulls = () => Array(MAX_PLAYERS).fill(null)
 const send = (s, m, volatile = false) => {
   if (s?.readyState !== WebSocket.OPEN) return
   if (s.bufferedAmount > 256 * 1024) return s.terminate()
@@ -39,6 +40,15 @@ function reject(s, why) {
 function all(r, m, volatile = false) {
   for (const s of r.clients) send(s, m, volatile)
 }
+function activeArmed(r) {
+  let any = false
+  for (let i = 0; i < MAX_PLAYERS; i++) {
+    if (!r.active[i]) continue
+    any = true
+    if (!r.lit[i]) return false
+  }
+  return any
+}
 function status(r, now) {
   all(r, {
     t: 'status',
@@ -46,7 +56,9 @@ function status(r, now) {
     now,
     phase: r.phase,
     rematch: r.rematch,
-    armed: r.lit.every(Boolean),
+    maxPlayers: MAX_PLAYERS,
+    active: r.phase === 'lobby' ? r.keys.map(Boolean) : r.active,
+    armed: activeArmed(r),
     connected: r.clients.map(Boolean),
     prepared: r.prepared,
     ready: r.ready,
@@ -66,26 +78,31 @@ function launch(r, now, rematch = false) {
   if (rematch) r.rematch = true
   r.expires = r.created + lifetime
   r.phase = 'grid'
-  r.lit = both()
+  r.lit = empty()
+  r.retired = empty()
+  const activeMask = r.clients.map(Boolean)
+  const count = Math.max(2, activeMask.lastIndexOf(true) + 1)
+  r.active = activeMask
   r.duration = randomInt(9230, 11041)
   // A rematch reuses the pinned track. Cut straight to the approach,
   // leaving the complete five-light sequence and random hold intact.
   r.launch = now + r.duration + 600 - (rematch ? 4600 : 0)
   r.previous = -1
   r.outcome = undefined
-  r.again = both()
-  if (rematch) r.a = new Authority(r.a.track, r.a.round + 1)
+  r.again = empty()
+  r.a = new Authority(r.a.track, rematch ? r.a.round + 1 : r.a.round, count, activeMask.slice(0, count))
   status(r, now)
   snapshot(r, now, true)
 }
 function resetStart(r, now) {
-  // Change the packet epoch, keeping both lanes. Only a completed
-  // rematch offer swaps the cars, never an interrupted countdown.
-  r.a = new Authority(r.a.track, r.a.round + 2)
-  r.lit = both()
-  r.prepared = both()
+  // Change the packet epoch, keeping the lanes. Only a completed
+  // rematch offer rotates the cars, never an interrupted countdown.
+  r.a = new Authority(r.a.track, r.a.round + 2, 2)
+  r.lit = empty()
+  r.prepared = empty()
   r.duration = r.launch = 0
-  r.ready = both()
+  r.ready = empty()
+  r.active = r.keys.map(Boolean)
   r.phase = 'lobby'
   r.expires = Math.min(r.created + lastStart, now + 15 * minute)
   status(r, now)
@@ -120,23 +137,83 @@ export function installRaces(server, options = {}) {
   }
   function close(r, reason, left) {
     if (!pool.delete(r.id)) return
-    if (left !== undefined && r.phase === 'race') complete(r, result(r.a.match, 'left', left), now())
+    if (left !== undefined && r.phase === 'race')
+      complete(r, result(r.a.match, 'left', left, r.a.participants), now())
     for (const client of r.clients)
       if (client) {
         send(client, { t: 'error', why: reason })
         client.close(1000)
       }
   }
+  function tryRematch(r, time) {
+    if (r.phase !== 'result') return false
+    const connected = []
+    for (let i = 0; i < MAX_PLAYERS; i++) if (r.clients[i]) connected.push(i)
+    if (connected.length >= 2 && connected.every((i) => r.prepared[i] && r.again[i])) {
+      r.ready = empty()
+      for (const i of connected) r.ready[i] = true
+      launch(r, time, true)
+      return true
+    }
+    return false
+  }
   function depart(r, seat) {
-    if (r.phase !== 'race' || !r.a.match.cars[seat].finish) return close(r, 'left', seat)
-    // The first driver has banked a finish. A departure must not turn
-    // the other driver's lap into a DNF. Leave the ordinary finish clock
-    // running, with no opportunity to join or rematch the empty seat.
+    const time = now()
+    if (r.phase === 'lobby') {
+      if (seat === 0) return close(r, 'left', seat)
+      const client = r.clients[seat]
+      r.clients[seat] = r.keys[seat] = r.missing[seat] = null
+      r.prepared[seat] = r.ready[seat] = r.again[seat] = false
+      r.active = r.keys.map(Boolean)
+      client?.close(1000)
+      status(r, time)
+      return
+    }
+    if (r.phase === 'grid') {
+      if (seat === 0) return close(r, 'left', seat)
+      const client = r.clients[seat]
+      r.clients[seat] = r.keys[seat] = r.missing[seat] = null
+      r.prepared[seat] = r.ready[seat] = r.again[seat] = false
+      client?.close(1000)
+      resetStart(r, time)
+      return
+    }
+    if (r.phase === 'result') {
+      const client = r.clients[seat]
+      r.clients[seat] = r.keys[seat] = r.missing[seat] = null
+      r.prepared[seat] = r.ready[seat] = r.again[seat] = false
+      client?.close(1000)
+      const remaining = r.clients.filter(Boolean).length
+      if (remaining < 2) return close(r, 'left')
+      if (!tryRematch(r, time)) status(r, time)
+      return
+    }
+    // In-race departure.
+    const car = r.a.match.cars[seat]
+    if (car?.finish) {
+      // A finished driver leaving must not turn others' laps into DNFs.
+      const client = r.clients[seat]
+      r.clients[seat] = r.keys[seat] = r.missing[seat] = null
+      r.retired[seat] = true
+      client?.close(1000)
+      if (!r.clients.some(Boolean)) return close(r, 'left')
+      status(r, time)
+      return
+    }
+    let otherActive = 0
+    for (let i = 0; i < MAX_PLAYERS; i++) {
+      if (i !== seat && r.active[i] && r.clients[i]) otherActive++
+    }
+    if (otherActive < 2) return close(r, 'left', seat)
+    // 2+ active drivers remain in this race: retire only the departed seat.
     const client = r.clients[seat]
     r.clients[seat] = r.keys[seat] = r.missing[seat] = null
-    r.retired = true
+    r.retired[seat] = true
+    r.active[seat] = false
+    r.a.retire(seat)
     client?.close(1000)
-    status(r, now())
+    status(r, time)
+    snapshot(r, time, true)
   }
   function pump() {
     const time = now()
@@ -159,8 +236,8 @@ export function installRaces(server, options = {}) {
         continue
       }
       // A background tab or a blocked renderer may still have a healthy
-      // socket. Neither seat can leave until both drew the full red grid.
-      if (r.phase === 'grid' && time >= r.launch - COMMIT_START && !r.lit.every(Boolean)) {
+      // socket. No seat can leave until all active seats drew the full red grid.
+      if (r.phase === 'grid' && time >= r.launch - COMMIT_START && !activeArmed(r)) {
         resetStart(r, time)
         continue
       }
@@ -184,9 +261,9 @@ export function installRaces(server, options = {}) {
       stats.ticks += r.a.match.tick - start
       if (outcome) {
         complete(r, outcome, time)
-        if (r.retired) close(r, 'left')
+        if (r.clients.filter(Boolean).length < 2) close(r, 'left')
       } else if (
-        (event !== r.a.match.touch && r.a.match.touch.tick === r.a.match.tick) ||
+        (event !== r.a.match.touch && r.a.match.touch?.tick === r.a.match.tick) ||
         first !== r.a.firstFinish
       )
         snapshot(r, time, true)
@@ -231,25 +308,33 @@ export function installRaces(server, options = {}) {
         } catch {
           return reject(s, 'calendar')
         }
+        const keys = nulls()
+        keys[0] = key()
+        const clients = nulls()
+        clients[0] = s
+        const active = empty()
+        active[0] = true
         r = {
           id: invite(key()),
-          keys: [key(), null],
-          clients: [s, null],
+          keys,
+          clients,
+          active,
+          retired: empty(),
           offered: false,
-          missing: [null, null],
+          missing: nulls(),
           created: time,
           expires: time + (options.lobby ?? 15 * minute),
           phase: 'lobby',
-          lit: both(),
+          lit: empty(),
           duration: 0,
           launch: 0,
           previous: -1,
-          prepared: both(),
-          ready: both(),
-          again: both(),
+          prepared: empty(),
+          ready: empty(),
+          again: empty(),
           tag: signature(track),
           data: m.date === null ? null : track.cal.data,
-          a: new Authority(track, 0),
+          a: new Authority(track, 0, 2),
           tape: options.trace ? [] : null,
         }
         pool.set(r.id, r)
@@ -263,9 +348,12 @@ export function installRaces(server, options = {}) {
             return reject(s, 'seat')
           seat = room.keys.indexOf(m.ticket)
         } else {
-          if (room.keys[1] !== null || room.phase !== 'lobby') return reject(s, 'full')
-          seat = 1
-          room.keys[1] = key()
+          if (room.phase !== 'lobby') return reject(s, 'full')
+          const openSeat = room.keys.findIndex((k, i) => i > 0 && k === null)
+          if (openSeat < 0) return reject(s, 'full')
+          seat = openSeat
+          room.keys[seat] = key()
+          room.active[seat] = true
         }
         r = room
         const former = r.clients[seat]
@@ -323,7 +411,14 @@ export function installRaces(server, options = {}) {
           if (r.phase === 'grid' || (r.phase !== 'lobby' && m.t === 'ready')) return
           if (m.t === 'prepared') r.prepared[seat] = true
           if (m.t === 'ready' && r.prepared[seat] && r.phase === 'lobby') r.ready[seat] = true
-          if (r.ready.every(Boolean) && r.clients.every(Boolean) && r.phase === 'lobby') {
+          const occupied = []
+          for (let i = 0; i < MAX_PLAYERS; i++) if (r.keys[i] !== null) occupied.push(i)
+          if (
+            r.phase === 'lobby' &&
+            r.clients[0] &&
+            occupied.length >= 2 &&
+            occupied.every((i) => r.clients[i] && r.prepared[i] && r.ready[i])
+          ) {
             launch(r, time)
           } else status(r, time)
           break
@@ -332,13 +427,14 @@ export function installRaces(server, options = {}) {
           const remaining = r.launch - time
           if (
             r.phase !== 'grid' ||
+            !r.active[seat] ||
             remaining > CHECK_LIGHTS + 300 ||
             remaining < COMMIT_START ||
             r.lit[seat]
           )
             return
           r.lit[seat] = true
-          if (r.lit.every(Boolean)) status(r, time)
+          if (activeArmed(r)) status(r, time)
           break
         }
         case 'wait':
@@ -350,10 +446,7 @@ export function installRaces(server, options = {}) {
         case 'again':
           if (r.phase !== 'result' || !r.prepared[seat]) return
           r.again[seat] = true
-          if (r.again.every(Boolean) && r.clients.every(Boolean)) {
-            r.ready = [true, true]
-            launch(r, time, true)
-          } else status(r, time)
+          if (!tryRematch(r, time)) status(r, time)
           break
         case 'i': {
           if (r.phase !== 'race' && r.phase !== 'grid') return
@@ -361,7 +454,10 @@ export function installRaces(server, options = {}) {
           if (!commands) return reject(s, 'bad')
           if (!commands.length) return
           stats.maxQueue = Math.max(stats.maxQueue, r.a.queue[seat].length)
-          send(r.clients[1 - seat], { t: 'input', r: r.a.round, seat, commands }, true)
+          for (let i = 0; i < MAX_PLAYERS; i++) {
+            if (i !== seat && r.clients[i])
+              send(r.clients[i], { t: 'input', r: r.a.round, seat, commands }, true)
+          }
           break
         }
         default:
@@ -370,7 +466,7 @@ export function installRaces(server, options = {}) {
     })
   })
   const upgrade = (req, sock, head) => {
-    if (req.url !== '/api/race' || !acceptsSocket(req.headers) || bus.clients.size >= 160)
+    if (req.url !== '/api/race' || !acceptsSocket(req.headers) || bus.clients.size >= 320)
       return sock.destroy()
     const ip = (process.env.GP_ALLOWED_ORIGIN && req.headers['x-real-ip']) || req.socket.remoteAddress
     bus.handleUpgrade(req, sock, head, (s) => bus.emit('connection', s, ip))

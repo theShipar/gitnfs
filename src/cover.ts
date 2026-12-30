@@ -25,7 +25,7 @@ function homePage() {
       <div class="opponents" role="radiogroup" aria-label="Race mode">
         ${preview('solo', 'Solo', 'Time trial')}
         ${preview('grid', 'Street race', '7 AI rivals')}
-        ${preview('online', 'Online', 'Invite a friend')}
+        ${preview('online', 'Online', 'Up to 5 players')}
       </div>
       <form id="solo" novalidate>
         <label for="user"><span aria-hidden="true">@</span>

@@ -47,6 +47,8 @@ export class World {
   optics = true
   rearView = false
   strike?: Strike
+  ownSeat?: number
+  touch?: Touch | null
   traffic?: { car: Car; trace: Trace; touch?: Touch | null }
   showEffects = true
   otherFX?: ReturnType<typeof effects>
@@ -228,8 +230,25 @@ export class World {
       light.sample(c.s, 2),
       light.sample(c.s, 3),
     )
-    this.cars.race(t, c, f > 0.36 && !photo ? this.pack : [], this.renderer.domElement.height, reduced)
-    this.cars.drive(t, c, ghost, this.signal, this.high, reduced, this.traffic?.touch, this.traffic?.car)
+    this.cars.race(
+      t,
+      c,
+      f > 0.36 && !photo ? this.pack : [],
+      this.renderer.domElement.height,
+      reduced,
+      this.showEffects,
+    )
+    this.cars.drive(
+      t,
+      c,
+      ghost,
+      this.signal,
+      this.high,
+      reduced,
+      this.touch ?? this.traffic?.touch,
+      this.traffic?.car,
+      this.ownSeat,
+    )
     this.lens.ink.value = art * smooth(0.18, 0.93, f)
     this.fx.style.value.set(art, c.charge / BOOST_CHARGE, Math.floor(c.ticks / 9))
     const enabled = this.showEffects && f > 0.8 && !reduced && !photo

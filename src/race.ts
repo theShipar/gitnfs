@@ -1,13 +1,15 @@
-// The clock, packet layout and two-car integrator are shared by Chrome,
+// The clock, packet layout and multi-car integrator are shared by Chrome,
 // WebKit and the room owner. No graphics or browser APIs belong here.
 import { demo, year, type Year } from './calendar.ts'
 import { dailyTrack, generation, type Course } from './course.ts'
-import { grid, stepPair, type Match, type Seat, type Two } from './contact.ts'
+import { grid, MAX_PLAYERS, stepPair, type Match, type Seat } from './contact.ts'
 import { HANDLING, HZ, start, type Car } from './drive.ts'
 import { digest, id, keys } from './replay.ts'
 
-// Includes contact geometry, input timing and the lights handshake.
-export const PROTOCOL = 5
+export { MAX_PLAYERS }
+
+// Includes contact geometry, input timing, multi-player seats and lights handshake.
+export const PROTOCOL = 6
 // Check a rendered frame in the final hold, after all five lights are on.
 export const CHECK_LIGHTS = 1250
 export const COMMIT_START = 460
@@ -44,20 +46,47 @@ export function signature(t: Course) {
 
 export type Phase = 'lobby' | 'grid' | 'race' | 'result'
 export type Outcome = {
-  times: Two<number>
+  times: number[]
+  order: number[]
   winner: Seat | null
   margin: number | null
   why: 'finish' | 'timeout' | 'left'
 }
-export function result(m: Match, why: Outcome['why'] = 'finish', departed?: Seat): Outcome {
-  const [a, b] = m.cars.map((c) => c.finish)
-  return {
-    times: [a, b],
-    winner:
-      a === b ? (a || departed === undefined ? null : departed === 0 ? 1 : 0) : a && (!b || a < b) ? 0 : 1,
-    margin: a && b ? Math.abs(a - b) : null,
-    why,
+export function result(
+  m: Match,
+  why: Outcome['why'] = 'finish',
+  departed?: Seat,
+  participants?: boolean[],
+): Outcome {
+  const n = m.cars.length
+  const times = m.cars.map((c, i) => (!participants || participants[i] ? c.finish : 0))
+  const order: number[] = []
+  for (let i = 0; i < n; i++) {
+    if (!participants || participants[i]) order.push(i)
   }
+  order.sort((a, b) => {
+    const ta = times[a],
+      tb = times[b]
+    if (ta && tb) return ta - tb || a - b
+    if (ta) return -1
+    if (tb) return 1
+    if (a === departed) return 1
+    if (b === departed) return -1
+    return m.cars[b].s - m.cars[a].s || a - b
+  })
+  const first = order[0],
+    second = order[1]
+  const a = first !== undefined ? times[first] : 0
+  const b = second !== undefined ? times[second] : 0
+  let winner: Seat | null = null
+  let margin: number | null = null
+  if (a > 0) {
+    winner = a === b ? null : first
+    margin = b > 0 ? Math.abs(b - a) : null
+  } else if (why === 'left' && departed !== undefined) {
+    winner = order.find((i) => i !== departed) ?? null
+  }
+  return { times, order, winner, margin, why }
 }
 export type Status = {
   t: 'status'
@@ -65,10 +94,12 @@ export type Status = {
   phase: Phase
   rematch?: boolean
   armed: boolean
-  connected: Two<boolean>
-  prepared: Two<boolean>
-  ready: Two<boolean>
-  again: Two<boolean>
+  maxPlayers: number
+  active: boolean[]
+  connected: boolean[]
+  prepared: boolean[]
+  ready: boolean[]
+  again: boolean[]
   launch: number
   duration: number
   now: number
@@ -91,13 +122,14 @@ export type Frame = {
   r: number
   now: number
   tick: number
-  // Red's elapsed time minus Blue's at the trailing car's station.
+  // Red's elapsed time minus Blue's at the trailing car's station (2-player).
   gapMs?: number
-  cars: Two<number[]>
+  active: boolean[]
+  cars: number[][]
   touch: Match['touch']
   rub: number
-  last: Two<Command>
-  queue: Two<Command[]>
+  last: Command[]
+  queue: Command[][]
 }
 export type Patch = { t: 'input'; r: number; seat: Seat; commands: Command[] }
 export type WireMessage =
@@ -120,7 +152,7 @@ export function unpackMatch(frame: Frame): Match {
     tick: frame.tick,
     touch: frame.touch,
     rub: frame.rub,
-    cars: [unpackCar(frame.cars[0]), unpackCar(frame.cars[1])],
+    cars: frame.cars.map(unpackCar),
   }
 }
 
@@ -147,31 +179,44 @@ export function controls(last: Command, tick: number, c: Car) {
   return age > 0 && last[2] === 15 ? NEUTRAL : last[2]
 }
 
-export function simulate(m: Match, course: Course, last: Two<Command>, queue: Two<Command[]>) {
+export function simulate(
+  m: Match,
+  course: Course,
+  last: Command[],
+  queue: Command[][],
+  active?: boolean[],
+) {
   const tick = m.tick + 1
-  for (const seat of seats) {
+  const n = m.cars.length
+  const codes: number[] = []
+  for (let seat = 0; seat < n; seat++) {
     const q = queue[seat]
     while (q.length && q[0][1] <= tick) last[seat] = q.shift()!
+    codes.push(active && !active[seat] ? NEUTRAL : controls(last[seat], tick, m.cars[seat]))
   }
-  const a = controls(last[0], tick, m.cars[0]),
-    b = controls(last[1], tick, m.cars[1])
-  stepPair(m, course, [keys(a), keys(b)])
-  return a | (b << 8)
+  stepPair(
+    m,
+    course,
+    codes.map((c) => keys(c)),
+    true,
+    active,
+  )
+  return n === 2 ? codes[0] | (codes[1] << 8) : codes
 }
 
-export function fresh(): Two<Command> {
-  return [
-    [0, 0, NEUTRAL],
-    [0, 0, NEUTRAL],
-  ]
+export function fresh(count = 2): Command[] {
+  return Array.from({ length: count }, () => [0, 0, NEUTRAL] as Command)
 }
 
 // The owner records just the centreline distance at each confirmed tick.
 // Forward steps are indexed by their starting station. After reversing or
 // recovering, a new crossing supersedes the earlier one at that station.
 export class PassageTimes {
-  private positions = [0]
+  private positions: number[]
   private forward: number[] = []
+  constructor(initial = 0) {
+    this.positions = [initial]
+  }
   record(s: number) {
     const i = this.positions.length - 1
     const start = this.positions[i]
@@ -205,19 +250,33 @@ export class Authority {
   track: Course
   match: Match
   round: number
-  queue: Two<Command[]> = [[], []]
-  last = fresh()
+  count: number
+  active: boolean[]
+  participants: boolean[]
+  queue: Command[][]
+  last: Command[]
   firstFinish = 0
-  private passages = [new PassageTimes(), new PassageTimes()]
-  constructor(t: Course, round: number) {
+  private passages: PassageTimes[]
+  constructor(t: Course, round: number, count = 2, active?: boolean[]) {
     this.track = t
-    this.match = grid(round)
+    this.count = count
+    this.active = active ? active.slice(0, count) : Array(count).fill(true)
+    this.participants = [...this.active]
+    this.match = grid(round, count, this.active)
     this.round = round
+    this.queue = Array.from({ length: count }, () => [])
+    this.last = fresh(count)
+    this.passages = this.match.cars.map((c) => new PassageTimes(c.s))
+  }
+  retire(seat: Seat) {
+    if (seat >= 0 && seat < this.count) this.active[seat] = false
   }
   seq(seat: Seat) {
+    if (seat < 0 || seat >= this.count) return 0
     return (this.queue[seat].at(-1) ?? this.last[seat])[0]
   }
   accept(seat: Seat, batch: unknown, elapsed = 0): Command[] | undefined {
+    if (seat < 0 || seat >= this.count || !this.active[seat]) return []
     if (!Array.isArray(batch) || !batch.length || batch.length > 16 || !batch.every(validCommand)) return
     const q = this.queue[seat]
     const tick = this.match.tick
@@ -258,8 +317,8 @@ export class Authority {
     const due = Math.floor((elapsed - HEADROOM) / TICK_MS)
     let known = Math.floor(elapsed / TICK_MS)
     let reserve = 0
-    for (const seat of seats) {
-      if (this.match.cars[seat].finish) continue
+    for (let seat = 0; seat < this.count; seat++) {
+      if (!this.active[seat] || this.match.cars[seat].finish) continue
       const stamp = (this.queue[seat].at(-1) ?? this.last[seat])[1]
       known = Math.min(known, stamp - 1)
       // There is no held control to preserve before the first sample.
@@ -271,25 +330,35 @@ export class Authority {
     }
     return Math.max(known, due - reserve)
   }
-  advance(to: number, record?: (packed: number) => void, impact?: () => void) {
+  advance(to: number, record?: (packed: number | number[]) => void, impact?: () => void) {
     const m = this.match
     const target = Math.min(to, m.tick + 48, RACE_LIMIT)
     while (m.tick < target) {
       const touch = m.touch
-      const packed = simulate(m, this.track, this.last, this.queue)
-      for (const i of seats) this.passages[i].record(m.cars[i].s)
+      const packed = simulate(m, this.track, this.last, this.queue, this.active)
+      for (let i = 0; i < this.count; i++) {
+        if (this.active[i]) this.passages[i].record(m.cars[i].s)
+      }
       record?.(packed)
       // A burst can span two separate knocks. Preserve the first one.
       if (touch !== m.touch && m.tick < target) impact?.()
-      if (m.cars[0].finish || m.cars[1].finish) {
+      let anyFinish = false
+      let allFinish = true
+      for (let i = 0; i < this.count; i++) {
+        if (!this.active[i]) continue
+        if (m.cars[i].finish) anyFinish = true
+        else allFinish = false
+      }
+      if (anyFinish) {
         if (!this.firstFinish) this.firstFinish = m.tick
-        if (m.cars[0].finish && m.cars[1].finish) return result(m)
-        if (m.tick - this.firstFinish >= LAST_CAR) return result(m, 'timeout')
+        if (allFinish) return result(m, 'finish', undefined, this.participants)
+        if (m.tick - this.firstFinish >= LAST_CAR) return result(m, 'timeout', undefined, this.participants)
       }
     }
-    if (m.tick === RACE_LIMIT) return result(m, 'timeout')
+    if (m.tick === RACE_LIMIT) return result(m, 'timeout', undefined, this.participants)
   }
   private gapMs() {
+    if (this.count !== 2 || !this.active[0] || !this.active[1]) return
     const { cars, tick } = this.match
     const [red, blue] = cars
     if (red.finish && blue.finish) return red.finish - blue.finish
@@ -309,7 +378,8 @@ export class Authority {
       now,
       tick: m.tick,
       gapMs: this.gapMs(),
-      cars: [packCar(m.cars[0]), packCar(m.cars[1])],
+      active: this.active,
+      cars: m.cars.map(packCar),
       touch: m.touch,
       rub: m.rub,
       last: this.last,

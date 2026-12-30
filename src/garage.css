@@ -303,20 +303,13 @@ body:has(.home) .gp-room::backdrop,
     width: min(550px, calc(100vw - 28px));
   }
   .gp-room[data-page='lobby'] .pit-drivers {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
     border-block: 1px solid #dde2db;
   }
   .gp-room[data-page='lobby'] .pit-drivers > div {
-    flex: 1;
     border: 0;
-    padding-block: 3px;
-  }
-  .gp-room[data-page='lobby'] .pit-drivers > div:first-child {
-    padding-right: 12px;
-  }
-  .gp-room[data-page='lobby'] .pit-drivers > div + div {
-    padding-left: 12px;
-    border-left: 1px solid #dde2db;
+    padding: 3px 10px;
   }
   .gp-room[data-page='result'] h2 {
     margin-block: 1px;

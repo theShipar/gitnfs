@@ -4,7 +4,20 @@ import { knockdown, bodyYaw, railLimit, start, pilot, tick, HZ, perfectWindow, t
 
 const colors = ['#00edff', '#ff3578', '#ff951a', '#93ff35', '#ab78ff', '#fff9df', '#148aff']
 const names = ['K. RAY', 'M. SILVA', 'J. PARK', 'V. SOL', 'D. CHEN', 'E. VALE', 'R. FOX']
-export function grid() {
+export type Racer = {
+  history: Car[]
+  name: string
+  color: string
+  lane: number
+  car: Car
+  delta: number
+  s: number
+  u: number
+  paintHex?: number
+  online?: boolean
+  trace?: (tick: number) => Car | undefined
+}
+export function grid(): Racer[] {
   return names.map((name, i) => {
     const lane = (i % 2 ? 1 : -1) * 3.3
     return {
@@ -19,7 +32,7 @@ export function grid() {
     }
   })
 }
-export type Pack = ReturnType<typeof grid>
+export type Pack = Racer[]
 export function racePack(pack: Pack, t: Course, player: Car, knockdowns = true, modern = true) {
   const traffic = [player, ...pack.map((r) => r.car)]
   for (const [i, r] of pack.entries()) {

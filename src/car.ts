@@ -12,7 +12,7 @@ import { uniforms } from './sea.ts'
 
 export type Ghost = {
   // A physical rival shares the model, never the recorded ghost material.
-  seat?: 0 | 1
+  seat?: number
   accel?: number
   hit?: number
   slowYaw?: number
@@ -168,9 +168,19 @@ export function createCars() {
         // Swap only the enamel. Keep carbon, rain light, lettering, rim
         // highlights, tyre texture and reflective clearcoat intact.
         if(team>1.5 && vSurf.z<1.){
-          if(diffuseColor.r>.32&&diffuseColor.g<.22&&diffuseColor.b<.17)
-            diffuseColor.rgb=vec3(.014,.118,1.24)*(.68+diffuseColor.r*.36);
-          if(vSurf.z>.2&&vSurf.z<.3)diffuseColor.rgb=vec3(.18,1.,1.18);
+          if(diffuseColor.r>.32&&diffuseColor.g<.22&&diffuseColor.b<.17){
+            vec3 col = team < 2.5 ? vec3(.014,.118,1.24)
+                     : team < 3.5 ? vec3(.02,.62,.16)
+                     : team < 4.5 ? vec3(1.02,.62,.02)
+                     : vec3(.52,.11,1.02);
+            diffuseColor.rgb = col*(.68+diffuseColor.r*.36);
+          }
+          if(vSurf.z>.2&&vSurf.z<.3){
+            diffuseColor.rgb = team < 2.5 ? vec3(.18,1.,1.18)
+                             : team < 3.5 ? vec3(.4,1.,.55)
+                             : team < 4.5 ? vec3(1.,.9,.35)
+                             : vec3(.85,.55,1.);
+          }
         }
         float roughnessFactor=vSurf.x;
         // The slick tyres pick up directional rubber wear. Fade the fine
@@ -294,20 +304,39 @@ export function createCars() {
     wakes.add(fx.group)
     return { root, rig, paint, fx }
   })
-  function race(t: Course, c: Car, pack: import('./pack.ts').Pack, h: number, reduced: boolean) {
+  function race(
+    t: Course,
+    c: Car,
+    pack: import('./pack.ts').Pack,
+    h: number,
+    reduced: boolean,
+    showEffects = true,
+  ) {
     traffic.visible = wakes.visible = !!pack.length
-    pack.forEach(({ car, history }, i) => {
-      const { root, rig, paint } = racers[i]
+    racers.forEach((racer, i) => {
+      const entry = pack[i]
+      if (!entry) {
+        racer.root.visible = false
+        racer.fx.group.visible = false
+        return
+      }
+      const { car, history, paintHex, online, trace } = entry
+      const { root, rig, paint, fx } = racer
       root.visible =
-        !car.finish &&
+        (online || !car.finish) &&
         car.s - c.s < 300 &&
         car.s - c.s > -100 &&
-        (!!car.respawnAt || !(car.s < c.s - 2 && car.s > c.s - 10 && Math.abs(car.u - c.u) < 2.4))
-      const fx = racers[i].fx
+        (online || !!car.respawnAt || !(car.s < c.s - 2 && car.s > c.s - 10 && Math.abs(car.u - c.u) < 2.4))
       fx.group.visible = false
       if (!root.visible) return
       fx.style.value.set(0, 0, 0)
-      fx.update(t, car, h * 0.85, !reduced && Math.abs(car.s - c.s) < 85, (k) => history[k % 96])
+      fx.update(
+        t,
+        car,
+        h * 0.85,
+        showEffects && !reduced && Math.abs(car.s - c.s) < 85,
+        trace ?? ((k) => history[k % 96]),
+      )
       place(t, car, root, rig, car.accel)
       wreck(root, rig, car, reduced)
       // Clear the chase lens as the tumbling chassis falls behind.
@@ -318,7 +347,9 @@ export function createCars() {
         rig.scale.multiplyScalar(1 - tracking * overlap * smooth(-1, -6, gap))
         if (rig.scale.x < 0.01) root.visible = false
       }
-      paint.color.setHex([0x19688c, 0x8a162a, 0xce731c, 0x12594d, 0x504c71, 0xdcd8cd, 0x163970][i])
+      paint.color.setHex(
+        paintHex ?? [0x19688c, 0x8a162a, 0xce731c, 0x12594d, 0x504c71, 0xdcd8cd, 0x163970][i],
+      )
       paint.roughness = 0.24
       paint.metalness = 0.52
     })
@@ -425,24 +456,40 @@ export function createCars() {
     steady: boolean,
     touch?: Touch | null,
     opponent?: Car,
+    ownSeat?: number,
   ) {
     const physical = other?.seat !== undefined
-    const seat = other?.seat === 0 ? 1 : 0
-    paint.value = physical ? seat + 1 : 0
-    rivalPaint.value = 2 - seat
+    const seat = ownSeat ?? (other?.seat === 0 ? 1 : 0)
+    paint.value = ownSeat !== undefined || physical ? seat + 1 : 0
+    rivalPaint.value = other?.seat !== undefined ? other.seat + 1 : 2 - seat
     ghostRig.visible = !physical
     solid.visible = otherShade.visible = physical
     // Load both suspensions from the same physical tick. Steering and
     // wheel travel stay independent. Never re-start this motion on ACK.
     let pitch = 0,
       roll = 0
-    if (physical && !steady && touch && c.ticks >= touch.tick && c.ticks - touch.tick < 33) {
+    const hitMe = touch && (touch.a === undefined || touch.a === seat || touch.b === seat)
+    if (
+      (physical || ownSeat !== undefined) &&
+      !steady &&
+      hitMe &&
+      c.ticks >= touch.tick &&
+      c.ticks - touch.tick < 33
+    ) {
       const age = (c.ticks - touch.tick) / HZ
       const force = Math.sin(age * 43) * Math.exp(-age * 15) * clamp(touch.strength / 4.3)
-      roll = force * touch.side * (seat ? -0.054 : 0.054)
-      pitch = force * clamp(c.s - other.s, -1, 1) * (1 - Math.abs(touch.side)) * 0.014
+      const sign = touch.b === seat ? -1 : 1
+      roll = force * touch.side * sign * 0.054
+      pitch = force * clamp(c.s - (other?.s ?? touch.s), -1, 1) * (1 - Math.abs(touch.side)) * 0.014
     }
-    place(track, c, vehicle, playerRig, c.accel, physical ? { roll, pitch } : undefined)
+    place(
+      track,
+      c,
+      vehicle,
+      playerRig,
+      c.accel,
+      physical || ownSeat !== undefined ? { roll, pitch } : undefined,
+    )
 
     wreck(vehicle, playerRig, c, steady)
     shine.value = high ? 1 : 0

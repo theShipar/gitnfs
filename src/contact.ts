@@ -19,22 +19,59 @@ import {
 
 const INERTIA = 3.05
 export const GRID_SIDE = 1.92
-export type Seat = 0 | 1
+export const GRID_ROW = 7.5
+export const MAX_PLAYERS = 5
+export type Seat = number
 export type Two<T> = [T, T]
-export type Touch = { tick: number; s: number; u: number; strength: number; side: number; scrub: number }
-export type Match = { cars: Two<Car>; tick: number; touch: Touch | null; rub: number }
-export function grid(round = 0): Match {
-  const u = round % 2 ? GRID_SIDE : -GRID_SIDE
-  return {
-    cars: [
-      { ...start(), u },
-      { ...start(), u: -u },
-    ],
-    tick: 0,
-    touch: null,
-    rub: 0,
-  }
+export type Touch = {
+  tick: number
+  s: number
+  u: number
+  strength: number
+  side: number
+  scrub: number
+  a?: number
+  b?: number
 }
+export type Match = { cars: Car[]; tick: number; touch: Touch | null; rub: number }
+
+export function grid(round = 0, count = 2, active?: boolean[]): Match {
+  const n = clamp(count, 2, MAX_PLAYERS)
+  if (n === 2 && (!active || (active[0] && active[1]))) {
+    const u = round % 2 ? GRID_SIDE : -GRID_SIDE
+    return {
+      cars: [
+        { ...start(), u },
+        { ...start(), u: -u },
+      ],
+      tick: 0,
+      touch: null,
+      rub: 0,
+    }
+  }
+  const activeSeats: number[] = []
+  for (let i = 0; i < n; i++) {
+    if (!active || active[i]) activeSeats.push(i)
+  }
+  const slotOf = new Map<number, number>()
+  const activeCount = activeSeats.length || 1
+  for (let idx = 0; idx < activeSeats.length; idx++) {
+    slotOf.set(activeSeats[idx], (idx + round) % activeCount)
+  }
+  const cars: Car[] = []
+  for (let i = 0; i < n; i++) {
+    const slot = slotOf.get(i)
+    if (slot === undefined) {
+      cars.push({ ...start(), s: GRID_BACK, u: 0 })
+      continue
+    }
+    const row = Math.floor(slot / 2)
+    const u = slot % 2 ? GRID_SIDE : -GRID_SIDE
+    cars.push({ ...start(), s: -row * GRID_ROW, u })
+  }
+  return { cars, tick: 0, touch: null, rub: 0 }
+}
+
 type Pose = { s: number; u: number; yaw: number }
 function body(track: Course, pose: Pose) {
   const p = track.at(pose.s)
@@ -183,8 +220,9 @@ function shift(c: Car, b: Body, x: number, z: number) {
 // Swept, adaptive substeps only inside the close-pass envelope. Account for
 // rotation as well as relative translation. In free air the exact same 120 Hz
 // integrator as the solo car runs once, independent of display frequency.
-function collide(track: Course, m: Match, startA: Pose, startB: Pose) {
-  const [one, two] = m.cars
+function collide(track: Course, m: Match, seatA: number, seatB: number, startA: Pose, startB: Pose) {
+  const one = m.cars[seatA],
+    two = m.cars[seatB]
   const endA = now(one),
     endB = now(two)
   const motion =
@@ -208,13 +246,13 @@ function collide(track: Course, m: Match, startA: Pose, startB: Pose) {
     const first = intoA > intoB
     const attacker = first ? one : two
     if (closing > 3.5 && attacker.nitroActive && intoA !== intoB) {
-      const body = first ? a : b,
+      const attackerBody = first ? a : b,
         sign = first ? 1 : -1
       knockdown(
         attacker,
         first ? two : one,
-        sign * (body.fx * h.nx + body.fz * h.nz),
-        sign * (body.fx * h.nz - body.fz * h.nx),
+        sign * (attackerBody.fx * h.nx + attackerBody.fz * h.nz),
+        sign * (attackerBody.fx * h.nz - attackerBody.fz * h.nx),
         closing,
       )
       m.rub = 0
@@ -223,7 +261,7 @@ function collide(track: Course, m: Match, startA: Pose, startB: Pose) {
     }
     const angular = (c: Car, p: Pose, q: Pose) =>
       clamp((q.yaw - p.yaw + (track.at(q.s).yaw - track.at(p.s).yaw)) * HZ, c.spin - 3, c.spin + 3)
-    const push = impulse(m.cars, a, b, h, [angular(one, startA, endA), angular(two, startB, endB)])
+    const push = impulse([one, two], a, b, h, [angular(one, startA, endA), angular(two, startB, endB)])
     if (push) {
       const va2 = velocity(one, a),
         vb2 = velocity(two, b)
@@ -241,6 +279,8 @@ function collide(track: Course, m: Match, startA: Pose, startB: Pose) {
           s: a.s + ((h.x - a.px) * a.fx + (h.z - a.pz) * a.fz) * a.scale,
           u: a.u + (h.z - a.pz) * a.fx - (h.x - a.px) * a.fz,
           side: h.nz * a.fx - h.nx * a.fz,
+          a: seatA,
+          b: seatB,
         }
       }
     }
@@ -260,48 +300,54 @@ function collide(track: Course, m: Match, startA: Pose, startB: Pose) {
   }
 }
 
-export function stepPair(m: Match, t: Course, input: Two<Input>, contact = true) {
-  const [a, b] = m.cars
-  const oldA = now(a),
-    oldB = now(b)
+export function stepPair(m: Match, t: Course, input: Input[], contact = true, active?: boolean[]) {
+  const n = m.cars.length
+  const old = m.cars.map(now)
   m.tick++
   m.rub = Math.max(0, m.rub - DT * 7)
   // During the short recovery window the front tyres regain grip along
   // the displaced nose. Turn some forward speed into lateral slip, so
   // catching a quarter hit actually changes the line.
-  for (const seat of [0, 1] as const) {
+  for (let seat = 0; seat < n; seat++) {
+    if (active && !active[seat]) continue
     const c = m.cars[seat]
     if (!c.bump || c.finish) continue
     c.bump = input[seat].reset ? 0 : Math.max(0, c.bump - DT)
     const pull = clamp(c.yawOffset, -0.24, 0.24) * c.v * DT * 2.75 * smooth(0, 0.38, c.bump)
     c.side = clamp(c.side + pull, -Math.abs(c.v), Math.abs(c.v))
   }
-  tick(a, t, input[0], HANDLING, pairStep)
-  tick(b, t, input[1], HANDLING, pairStep)
-  if (!a.finish) constrain(a)
-  if (!b.finish) constrain(b)
-  if (
-    contact &&
-    !a.respawnAt &&
-    !b.respawnAt &&
-    a.ticks >= a.immuneUntil &&
-    b.ticks >= b.immuneUntil &&
-    !a.finish &&
-    !b.finish &&
-    Math.abs(a.s - b.s) < 8
-  ) {
-    if (input[0].reset || input[1].reset) {
-      if (input[0].reset && input[1].reset) {
-        a.u = -GRID_SIDE
-        b.u = GRID_SIDE
-      } else {
-        const reset = input[0].reset ? a : b,
-          other = reset === a ? b : a
-        reset.u = other.u >= 0 ? -4.2 : 4.2
-        if (penetration(t, reset, other) > 0) reset.s = Math.max(GRID_BACK, reset.s - 9)
-      }
-    } else collide(t, m, oldA, oldB)
+  for (let seat = 0; seat < n; seat++) {
+    if (active && !active[seat]) continue
+    const c = m.cars[seat]
+    tick(c, t, input[seat], HANDLING, pairStep)
+    if (!c.finish) constrain(c)
   }
-  crossLine(a, t, oldA.s)
-  crossLine(b, t, oldB.s)
+  if (contact) {
+    for (let i = 0; i < n; i++) {
+      if (active && !active[i]) continue
+      const a = m.cars[i]
+      if (a.respawnAt || a.ticks < a.immuneUntil || a.finish) continue
+      for (let j = i + 1; j < n; j++) {
+        if (active && !active[j]) continue
+        const b = m.cars[j]
+        if (b.respawnAt || b.ticks < b.immuneUntil || b.finish) continue
+        if (Math.abs(a.s - b.s) >= 8) continue
+        if (input[i].reset || input[j].reset) {
+          if (input[i].reset && input[j].reset) {
+            a.u = -GRID_SIDE
+            b.u = GRID_SIDE
+          } else {
+            const reset = input[i].reset ? a : b,
+              other = reset === a ? b : a
+            reset.u = other.u >= 0 ? -4.2 : 4.2
+            if (penetration(t, reset, other) > 0) reset.s = Math.max(GRID_BACK, reset.s - 9)
+          }
+        } else collide(t, m, i, j, old[i], old[j])
+      }
+    }
+  }
+  for (let seat = 0; seat < n; seat++) {
+    if (active && !active[seat]) continue
+    crossLine(m.cars[seat], t, old[seat].s)
+  }
 }
